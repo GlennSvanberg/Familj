@@ -22,6 +22,7 @@ html, body, #app {
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
+  max-width: 100%;
 }
 
 button, input, select, textarea {
@@ -40,6 +41,8 @@ button {
 
 .app-shell {
   height: 100dvh;
+  width: 100%;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -125,11 +128,17 @@ button {
   border-radius: 14px;
 }
 
+.filter-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
 .menu button, .filter-pop button { width: 100%; text-align: left; border-radius: 10px; }
 
 .stage {
   position: relative;
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   display: grid;
   grid-template-columns: 1fr;
@@ -148,8 +157,8 @@ button {
   padding: 0.45rem 0.75rem;
   border-bottom: 1px solid var(--line);
   background: var(--paper);
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  overflow: visible;
+  min-width: 0;
 }
 
 .tree-toolbar .segmented button,
@@ -192,14 +201,11 @@ button {
   touch-action: none;
 }
 
-.graph-wrap { position: relative; min-height: 0; }
-
-.graph-tools, .filter-dock {
-  position: absolute;
-  z-index: 5;
-}
+.graph-wrap { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 
 .graph-tools {
+  position: absolute;
+  z-index: 5;
   right: 14px;
   bottom: 14px;
   padding: 4px;
@@ -217,19 +223,12 @@ button {
   flex: 0 0 auto;
 }
 
-.filter-dock {
-  position: fixed;
-  left: 14px;
-  top: 118px;
-  bottom: auto;
-  z-index: 25;
-}
 .filter-pop {
-  left: 0;
-  right: auto;
+  left: auto;
+  right: 0;
   top: calc(100% + 8px);
   bottom: auto;
-  width: min(280px, calc(100vw - 28px));
+  width: min(280px, calc(100vw - 24px));
   gap: 0.55rem;
   padding: 0.8rem;
 }
@@ -237,26 +236,50 @@ button {
 .filter-pop label, .check { display: grid; gap: 0.3rem; color: var(--muted); font-size: 0.9rem; }
 .check { grid-template-columns: auto 1fr; align-items: center; }
 .filter-pop input[type='range'] { min-height: 44px; }
-.filter-pop input[type='checkbox'] { width: 22px; min-height: 22px; }
+.filter-pop input[type='checkbox'] { width: 22px; min-height: 22px; accent-color: var(--pine); }
+.filter-pop input[type='range'] { accent-color: var(--pine); }
 
 .inspector {
-  background: var(--card);
+  background: var(--paper);
   min-height: 0;
   border-left: 1px solid var(--line);
 }
 
 .person-panel {
-  padding: 1.15rem 1.2rem 1.6rem;
+  padding: 1.5rem 1.45rem 2rem;
   height: 100%;
   overflow: auto;
 }
 
 .panel-handle {
-  width: 42px;
+  display: block;
+  width: 72px;
+  height: 28px;
+  border: 0;
+  border-radius: 99px;
+  background: transparent;
+  margin: 0 auto 0.2rem;
+  padding: 0;
+  min-height: 28px;
+  position: relative;
+  touch-action: none;
+}
+
+.panel-handle::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 7px;
   height: 4px;
   border-radius: 99px;
   background: var(--line);
-  margin: 0 auto 0.7rem;
+}
+
+.sheet-hint {
+  margin: 0.45rem 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
 }
 
 .panel-head { justify-content: space-between; align-items: flex-start; }
@@ -268,12 +291,13 @@ button {
   line-height: 1.15;
 }
 .person-panel h3 {
-  margin: 1.3rem 0 0.45rem;
-  font-size: 0.78rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
+  margin: 1.35rem 0 0.4rem;
+  font-family: Newsreader, Georgia, serif;
+  font-size: 1.05rem;
+  font-weight: 560;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
 }
 
 .quiet-line, .occupation, .muted, .relative-label { color: var(--muted); }
@@ -329,6 +353,15 @@ button {
 
 .sheet-expand { display: none; }
 
+.person-panel.compact {
+  overflow: hidden;
+  padding-bottom: 0.9rem;
+}
+
+.person-panel.compact .relative-group button {
+  padding: 0.35rem 0;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -355,7 +388,7 @@ button {
 .modal-actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
 
 @media (min-width: 900px) {
-  .stage.with-inspector { grid-template-columns: minmax(0, 1fr) 390px; }
+  .stage.with-inspector { grid-template-columns: minmax(0, 1fr) minmax(280px, 332px); }
   .inspector { display: block; position: relative; grid-row: 1 / -1; grid-column: 2; }
   .panel-handle { display: none; }
 }
@@ -380,50 +413,63 @@ button {
     z-index: 30;
     border-top: 1px solid var(--line);
     border-left: 0;
-    border-radius: 18px 18px 0 0;
-    height: 46dvh;
-    max-height: 46dvh;
+    border-radius: 16px 16px 0 0;
+    height: 148px;
+    max-height: 148px;
+    background: var(--paper);
     transform: translateY(110%);
     pointer-events: none;
     transition: transform 220ms ease, height 200ms ease;
   }
   .inspector.open { transform: translateY(0); pointer-events: auto; }
-  .inspector.expanded { height: 92dvh; max-height: 92dvh; }
-  .person-panel { max-height: calc(46dvh - 48px); height: auto; }
-  .inspector.expanded .person-panel { max-height: calc(92dvh - 48px); }
-  .sheet-expand { display: inline-flex; margin: 0 0 0.4rem; }
+  .inspector.expanded { height: 88dvh; max-height: 88dvh; }
+  .person-panel { max-height: 148px; height: auto; padding: 0.2rem 1rem 0.7rem; }
+  .inspector.expanded .person-panel { max-height: calc(88dvh - 12px); overflow: auto; }
   .graph-tools {
-    right: 12px;
+    right: 10px;
     left: auto;
-    bottom: max(12px, env(safe-area-inset-bottom, 0px));
-    max-width: calc(100% - 24px);
+    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    max-width: calc(100% - 20px);
+  }
+  .stage.sheet-compact .graph-tools {
+    bottom: calc(148px + 10px);
+  }
+  .stage.sheet-expanded .graph-tools {
+    display: none;
   }
   .graph-tools button {
-    min-width: 40px;
-    min-height: 40px;
-    padding-inline: 0.5rem;
+    min-width: 36px;
+    min-height: 36px;
+    padding-inline: 0.45rem;
   }
   .graph-tools button:last-child {
-    padding-inline: 0.7rem;
+    padding-inline: 0.6rem;
+    font-size: 0.86rem;
   }
-  .filter-dock { left: 10px; top: 168px; bottom: auto; }
   .tree-toolbar {
-    padding: 0.4rem 0.6rem;
+    padding: 0.4rem 0.55rem 0.45rem;
     flex-wrap: wrap;
+    overflow: visible;
   }
   .generation-rail {
     display: grid;
     grid-template-columns: repeat(11, minmax(0, 1fr));
-    gap: 0.2rem;
+    gap: 0.16rem;
     margin-left: 0;
     width: 100%;
+    max-width: 100%;
     overflow: visible;
-    padding-bottom: 0.1rem;
+    padding-bottom: 0.05rem;
   }
   .generation-rail button {
     min-width: 0;
     min-height: 36px;
     width: 100%;
-    padding: 0.1rem 0;
+    padding: 0;
+    font-size: 0.78rem;
+  }
+  .filter-pop {
+    right: 0;
+    left: auto;
   }
 }
