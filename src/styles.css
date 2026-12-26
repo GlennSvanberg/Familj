@@ -133,8 +133,56 @@ button {
   min-height: 0;
   display: grid;
   grid-template-columns: 1fr;
+  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
 }
+
+.stage:has(.tree-toolbar) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.tree-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tree-toolbar .segmented button,
+.chip,
+.generation-rail button {
+  min-height: 36px;
+  padding: 0.2rem 0.7rem;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.tree-toolbar .segmented {
+  flex: 0 0 auto;
+}
+
+.chip.active,
+.generation-rail button:focus-visible {
+  color: var(--pine);
+  border-color: var(--pine);
+}
+
+.generation-rail {
+  display: flex;
+  gap: 0.3rem;
+  margin-left: auto;
+}
+
+.generation-rail button {
+  min-width: 36px;
+  padding-inline: 0.45rem;
+}
+
+.explore-branch { margin-top: 0.7rem; }
 
 .stage.with-inspector { grid-template-columns: minmax(0, 1fr); }
 
@@ -166,12 +214,18 @@ button {
   background: transparent;
 }
 
-.filter-dock { left: 14px; bottom: 68px; }
+.filter-dock {
+  position: fixed;
+  left: 14px;
+  top: 118px;
+  bottom: auto;
+  z-index: 25;
+}
 .filter-pop {
   left: 0;
   right: auto;
-  top: auto;
-  bottom: calc(100% + 8px);
+  top: calc(100% + 8px);
+  bottom: auto;
   width: min(280px, calc(100vw - 28px));
   gap: 0.55rem;
   padding: 0.8rem;
@@ -299,7 +353,7 @@ button {
 
 @media (min-width: 900px) {
   .stage.with-inspector { grid-template-columns: minmax(0, 1fr) 390px; }
-  .inspector { display: block; position: relative; }
+  .inspector { display: block; position: relative; grid-row: 1 / -1; grid-column: 2; }
   .panel-handle { display: none; }
 }
 
@@ -335,5 +389,13 @@ button {
   .person-panel { max-height: calc(46dvh - 48px); height: auto; }
   .inspector.expanded .person-panel { max-height: calc(92dvh - 48px); }
   .sheet-expand { display: inline-flex; margin: 0 0 0.4rem; }
-  .graph-tools, .filter-dock { bottom: 12px; }
+  .graph-tools { bottom: 12px; }
+  .graph-tools {
+    right: 10px;
+    max-width: calc(100vw - 24px);
+  }
+  .graph-tools button { min-width: 40px; padding-inline: 0.55rem; }
+  .filter-dock { left: 10px; top: 168px; bottom: auto; }
+  .tree-toolbar { padding: 0.4rem 0.6rem; }
+  .generation-rail { margin-left: 0; }
 }

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 
 import { lifespanShort, matchesQuery } from '../lib/family.ts'
+import { ancestorIds, buildFamilyIndex } from '../lib/kinship.ts'
 import { BRANCHES, BRANCH_LABELS, type TreePayload } from '../lib/types.ts'
 import { savePerson, saveRelationship, saveSource } from '../server/tree.functions.ts'
 import { FamilyGraph } from './FamilyGraph.tsx'
@@ -10,6 +11,7 @@ import { PersonEditor, RelationshipEditor, SourceEditor } from './EditorModals.t
 import { PersonPanel } from './PersonPanel.tsx'
 
 type View = 'tree' | 'people'
+type Scope = 'pedigree' | 'all'
 
 export function Explorer({ payload }: { payload: TreePayload }) {
   const router = useRouter()
@@ -22,6 +24,7 @@ export function Explorer({ payload }: { payload: TreePayload }) {
   const [branch, setBranch] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [flyToId, setFlyToId] = useState<string | null>(null)
+  const [flyToGeneration, setFlyToGeneration] = useState<number | null>(null)
   const [yearCursor, setYearCursor] = useState<number | null>(null)
   const [yearEnabled, setYearEnabled] = useState(false)
   const [editor, setEditor] = useState<'person' | 'edit' | 'relation' | 'source' | null>(null)
@@ -31,6 +34,17 @@ export function Explorer({ payload }: { payload: TreePayload }) {
   const [addOpen, setAddOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
   const [viewportHeight, setViewportHeight] = useState(812)
+  const [scope, setScope] = useState<Scope>('pedigree')
+  const [showSiblings, setShowSiblings] = useState(false)
+  const [expandedFamilyKeys, setExpandedFamilyKeys] = useState<string[]>([])
+  const [recenterToken, setRecenterToken] = useState(0)
+
+  const glennId = payload.people.find((person) => person.slug === 'glenn-tomas-svanberg')?.id ?? null
+  const [focusId, setFocusId] = useState<string | null>(glennId)
+
+  useEffect(() => {
+    if (!focusId && glennId) setFocusId(glennId)
+  }, [focusId, glennId])
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 899px)')
@@ -47,8 +61,6 @@ export function Explorer({ payload }: { payload: TreePayload }) {
     }
   }, [])
 
-  const clearFly = useCallback(() => setFlyToId(null), [])
-
   const filtered = useMemo(() => {
     return payload.people.filter((person) => {
       if (branch && person.branch !== branch) return false
@@ -62,13 +74,16 @@ export function Explorer({ payload }: { payload: TreePayload }) {
   }, [filtered, query, branch])
 
   const selected = payload.people.find((person) => person.id === selectedId) ?? null
-  const glennId = payload.people.find((person) => person.slug === 'glenn-tomas-svanberg')?.id ?? null
+  const generations = useMemo(() => {
+    return [...new Set(payload.people.map((person) => person.generation))].sort((a, b) => b - a)
+  }, [payload.people])
 
-  useEffect(() => {
-    if (view !== 'tree') return
-    const id = selectedId ?? glennId
-    if (id) setFlyToId(id)
-  }, [view, selectedId, glennId])
+  const index = useMemo(
+    () => buildFamilyIndex(payload.people, payload.relationships),
+    [payload.people, payload.relationships],
+  )
+
+  const graphScope: Scope = query || branch ? 'all' : scope
 
   useEffect(() => {
     if (!addOpen) return
@@ -87,7 +102,25 @@ export function Explorer({ payload }: { payload: TreePayload }) {
     }
   }, [addOpen])
 
+  const exploreBranch = (id: string) => {
+    setFocusId(id)
+    setScope('pedigree')
+    setShowSiblings(false)
+    setExpandedFamilyKeys([])
+    setSelectedId(id)
+    setFlyToId(id)
+    setSheetOpen(true)
+    setView('tree')
+    setRecenterToken((value) => value + 1)
+  }
+
   const focusPerson = (id: string) => {
+    const currentFocus = focusId ?? glennId
+    const inPedigree = currentFocus ? ancestorIds(currentFocus, index).has(id) : false
+    if (!inPedigree) {
+      exploreBranch(id)
+      return
+    }
     setSelectedId(id)
     setFlyToId(id)
     setSheetOpen(true)
@@ -115,14 +148,23 @@ export function Explorer({ payload }: { payload: TreePayload }) {
             <button
               type="button"
               className={view === 'tree' ? 'active' : ''}
-              onClick={() => setView('tree')}
+              onClick={() => {
+                setView('tree')
+                setFlyToId(null)
+                setFlyToGeneration(null)
+                setRecenterToken((value) => value + 1)
+              }}
             >
               Träd
             </button>
             <button
               type="button"
               className={view === 'people' ? 'active' : ''}
-              onClick={() => setView('people')}
+              onClick={() => {
+                setView('people')
+                setFlyToId(null)
+                setFlyToGeneration(null)
+              }}
             >
               Personer
             </button>
@@ -173,26 +215,81 @@ export function Explorer({ payload }: { payload: TreePayload }) {
 
       <main className={`stage ${selected && sheetOpen ? 'with-inspector' : ''}`}>
         {view === 'tree' ? (
-          <FamilyGraph
-            people={payload.people}
-            relationships={payload.relationships}
-            selectedId={selectedId}
-            highlightIds={highlightIds}
-            yearCursor={yearEnabled ? yearCursor : null}
-            mode="time"
-            flyToId={flyToId}
-            bottomInset={
-              isMobile && sheetOpen
-                ? Math.round((sheetExpanded ? 0.92 : 0.46) * viewportHeight)
-                : 0
-            }
-            onSelect={(id) => {
-              setSelectedId(id)
-              setSheetOpen(true)
-              setFlyToId(id)
-            }}
-            onFlyComplete={clearFly}
-          />
+          <>
+            <div className="tree-toolbar">
+              <div className="segmented" role="tablist" aria-label="Trädvy">
+                <button
+                  type="button"
+                  className={graphScope === 'pedigree' ? 'active' : ''}
+                  onClick={() => {
+                    setScope('pedigree')
+                    setRecenterToken((value) => value + 1)
+                  }}
+                >
+                  Antavla
+                </button>
+                <button
+                  type="button"
+                  className={graphScope === 'all' ? 'active' : ''}
+                  onClick={() => setScope('all')}
+                >
+                  Hela släkten
+                </button>
+              </div>
+              <button
+                type="button"
+                className={`chip ${showSiblings ? 'active' : ''}`}
+                onClick={() => setShowSiblings((value) => !value)}
+              >
+                Syskon
+              </button>
+              <button
+                type="button"
+                className={`chip ${filterOpen ? 'active' : ''}`}
+                onClick={() => setFilterOpen((open) => !open)}
+              >
+                Filter
+              </button>
+              <div className="generation-rail" aria-label="Hoppa till generation">
+                {generations.map((generation) => (
+                  <button
+                    key={generation}
+                    type="button"
+                    onClick={() => setFlyToGeneration(generation)}
+                  >
+                    {generation}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <FamilyGraph
+              people={payload.people}
+              relationships={payload.relationships}
+              selectedId={selectedId}
+              highlightIds={highlightIds}
+              yearCursor={yearEnabled ? yearCursor : null}
+              focusId={focusId ?? glennId ?? payload.people[0]?.id ?? ''}
+              scope={graphScope}
+              showSiblings={showSiblings || graphScope === 'all'}
+              expandedFamilyKeys={expandedFamilyKeys}
+              flyToId={flyToId}
+              flyToGeneration={flyToGeneration}
+              recenterToken={recenterToken}
+              bottomInset={
+                isMobile && sheetOpen
+                  ? Math.round((sheetExpanded ? 0.92 : 0.46) * viewportHeight)
+                  : 0
+              }
+              onSelect={(id) => {
+                setSelectedId(id)
+                setSheetOpen(true)
+                setFlyToId(id)
+              }}
+              onExpandFamily={(key) => {
+                setExpandedFamilyKeys((keys) => (keys.includes(key) ? keys : [...keys, key]))
+              }}
+            />
+          </>
         ) : (
           <div className="people-view">
             <ul>
@@ -212,9 +309,6 @@ export function Explorer({ payload }: { payload: TreePayload }) {
 
         {view === 'tree' ? (
           <div className="filter-dock">
-            <button type="button" onClick={() => setFilterOpen((open) => !open)}>
-              Filter
-            </button>
             {filterOpen ? (
               <div className="filter-pop">
                 <label>
@@ -259,6 +353,7 @@ export function Explorer({ payload }: { payload: TreePayload }) {
               person={selected}
               payload={payload}
               onFocus={focusPerson}
+              onExplore={exploreBranch}
               onEdit={() => setEditor('edit')}
               onClose={closeInspector}
               sheetExpanded={sheetExpanded}
