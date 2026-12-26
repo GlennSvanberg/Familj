@@ -1,0 +1,98 @@
+{
+  "name": "slakten-svanberg",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#/*": "./src/*"
+  },
+  "scripts": {
+    "dev": "vite dev --port 3000",
+    "generate-routes": "vite build",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start": "node .output/server/index.mjs",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "db:seed": "tsx src/db/seed.ts",
+    "db:push": "drizzle-kit push",
+    "db:pull": "drizzle-kit pull",
+    "db:studio": "drizzle-kit studio"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.1.18",
+    "@tanstack/react-devtools": "0.10.17",
+    "@tanstack/react-query": "5.108.10",
+    "@tanstack/react-query-devtools": "5.108.10",
+    "@tanstack/react-router": "1.172.1",
+    "@tanstack/react-router-devtools": "1.167.7",
+    "@tanstack/react-router-ssr-query": "1.167.4",
+    "@tanstack/react-start": "1.170.3",
+    "@tanstack/router-core": "1.173.1",
+    "d3-drag": "^3.0.1",
+    "d3-force": "^3.0.1",
+    "d3-selection": "^3.0.1",
+    "d3-zoom": "^3.0.1",
+    "drizzle-orm": "^0.45.1",
+    "nitro": "3.0.261211-rc",
+    "pg": "^8.16.3",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
+    "tailwindcss": "^4.1.18"
+  },
+  "devDependencies": {
+    "@tanstack/devtools-vite": "0.8.8",
+    "@tanstack/intent": "0.5.7",
+    "@types/d3-drag": "^3.0.7",
+    "@types/d3-force": "^3.0.10",
+    "@types/d3-selection": "^3.0.14",
+    "@types/d3-zoom": "^3.0.9",
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.15.6",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.0.1",
+    "dotenv": "^17.3.1",
+    "drizzle-kit": "^0.31.9",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.2",
+    "vite": "^8.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "lightningcss"
+    ]
+  },
+  "intent": {
+    "skills": [
+      "@tailwindcss/vite",
+      "@tanstack/devtools-vite",
+      "@tanstack/react-devtools",
+      "@tanstack/react-query",
+      "@tanstack/react-query-devtools",
+      "@tanstack/react-router",
+      "@tanstack/react-router-devtools",
+      "@tanstack/react-router-ssr-query",
+      "@tanstack/react-start",
+      "@tanstack/router-core",
+      "@types/node",
+      "@types/pg",
+      "@types/react",
+      "@types/react-dom",
+      "@vitejs/plugin-react",
+      "dotenv",
+      "drizzle-kit",
+      "drizzle-orm",
+      "nitro",
+      "pg",
+      "react",
+      "react-dom",
+      "tailwindcss",
+      "tsx",
+      "typescript",
+      "vite"
+    ]
+  }
+}

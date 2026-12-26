@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: svanberg
+      POSTGRES_PASSWORD: svanberg
+      POSTGRES_DB: slakten_svanberg
+    ports:
+      - "5432:5432"
+    volumes:
+      - svanberg_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U svanberg -d slakten_svanberg"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgresql://svanberg:svanberg@db:5432/slakten_svanberg
+      SEED_ON_START: "true"
+      HOST: 0.0.0.0
+      PORT: 3000
+      PUBLIC_ORIGIN: https://familj.glennsvanberg.se
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  svanberg_pg:
