@@ -44,8 +44,7 @@ Containern kör `db:migrate` vid start. Seed körs bara när `SEED_ON_START=true
 
 ## Vyer
 
-- **Tidsgraf** (standard): tid på ena axeln, grenar i sidled, epoklinjer och Tidsspegel/år-slider
-- **Fri graf**: klassisk kraftstyrd Neo4j-vy
-- **Generationsvy** och **Personlista & källor**
+- **Träd** (standard): tidslinje med personkort, sekelskifteslinjer och lugn familjevy
+- **Personer**: sökbar lista över släkten
 
 Verifierade fakta och öppna spår hålls isär i både data och UI.

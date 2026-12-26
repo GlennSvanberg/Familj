@@ -10,10 +10,16 @@ import {
 import { yearOf } from './family.ts'
 import type { Branch, PersonRecord, RelationshipRecord } from './types.ts'
 
+export const CARD_WIDTH = 228
+export const CARD_HEIGHT = 74
+export const MOBILE_CARD_WIDTH = 156
+
 export type GraphNode = SimulationNodeDatum & {
   id: string
   person: PersonRecord
   radius: number
+  width: number
+  height: number
 }
 
 export type GraphLink = {
@@ -24,12 +30,12 @@ export type GraphLink = {
 }
 
 const BRANCH_LANE: Record<Branch, number> = {
-  far_antilla: -420,
-  far_svanberg_warn: -220,
+  far_antilla: -760,
+  far_svanberg_warn: -400,
   probant: 0,
-  partner: 90,
-  mor_morfar: 240,
-  mor_mormor: 470,
+  partner: 210,
+  mor_morfar: 430,
+  mor_mormor: 800,
 }
 
 export const TIME_MIN = 1710
@@ -48,10 +54,13 @@ export function buildTimeLayout(
   axisLength: number,
   verticalTime: boolean,
 ) {
+  const cardWidth = verticalTime ? MOBILE_CARD_WIDTH : CARD_WIDTH
   const nodes: GraphNode[] = people.map((person) => ({
     id: person.id,
     person,
-    radius: person.generation <= 1 ? 26 : 18,
+    radius: Math.hypot(cardWidth, CARD_HEIGHT) / 2,
+    width: cardWidth,
+    height: CARD_HEIGHT,
     x: 0,
     y: 0,
   }))
@@ -72,7 +81,7 @@ export function buildTimeLayout(
 
   for (const node of nodes) {
     const timePos = timeToAxis(yearOf(node.person), axisLength)
-    const lane = BRANCH_LANE[node.person.branch]
+    const lane = BRANCH_LANE[node.person.branch] * (verticalTime ? 0.38 : 1)
     if (verticalTime) {
       node.x = lane
       node.y = timePos
@@ -95,14 +104,14 @@ export function buildTimeLayout(
       node.y = timePos
       partner.y = timePos
       const mid = ((node.x ?? 0) + (partner.x ?? 0)) / 2
-      node.x = mid - 30
-      partner.x = mid + 30
+      node.x = mid - (cardWidth / 2 + 12)
+      partner.x = mid + (cardWidth / 2 + 12)
     } else {
       node.x = timePos
       partner.x = timePos
       const mid = ((node.y ?? 0) + (partner.y ?? 0)) / 2
-      node.y = mid - 30
-      partner.y = mid + 30
+      node.y = mid - (CARD_HEIGHT / 2 + 12)
+      partner.y = mid + (CARD_HEIGHT / 2 + 12)
     }
     placed.add(node.id)
     placed.add(partner.id)
@@ -126,10 +135,10 @@ export function buildTimeLayout(
     timeTarget.set(node.id, timePos)
     if (verticalTime) {
       node.y = timePos
-      node.x = (partner.x ?? 0) + 60
+      node.x = (partner.x ?? 0) + cardWidth + 24
     } else {
       node.x = timePos
-      node.y = (partner.y ?? 0) + 60
+      node.y = (partner.y ?? 0) + CARD_HEIGHT + 24
     }
     placed.add(node.id)
   }
@@ -150,16 +159,18 @@ export function buildTimeLayout(
         : forceX<GraphNode>((node) => timeTarget.get(node.id) ?? 0).strength(1),
     )
     .force('spread', forceManyBody<GraphNode>().strength(-22))
-    .force('collide', forceCollide<GraphNode>((node) => node.radius + 14).iterations(4))
+    .force('collide', forceCollide<GraphNode>((node) => node.radius + 10).iterations(4))
     .stop()
 
-  for (let i = 0; i < 120; i += 1) simulation.tick()
+  for (let i = 0; i < 140; i += 1) simulation.tick()
 
   for (const node of nodes) {
     const timePos = timeTarget.get(node.id) ?? timeToAxis(yearOf(node.person), axisLength)
     if (verticalTime) node.y = timePos
     else node.x = timePos
   }
+
+  separateCards(nodes, verticalTime)
 
   const links: GraphLink[] = relationships
     .filter((rel) => byId.has(rel.fromPersonId) && byId.has(rel.toPersonId))
@@ -180,9 +191,11 @@ export function buildFreeLayout(
   const nodes: GraphNode[] = people.map((person, index) => ({
     id: person.id,
     person,
-    radius: person.generation <= 1 ? 26 : 18,
-    x: Math.cos(index * 0.7) * (180 + person.generation * 28),
-    y: Math.sin(index * 0.7) * (180 + person.generation * 28),
+    radius: Math.hypot(CARD_WIDTH, CARD_HEIGHT) / 2,
+    width: CARD_WIDTH,
+    height: CARD_HEIGHT,
+    x: Math.cos(index * 0.7) * (220 + person.generation * 36),
+    y: Math.sin(index * 0.7) * (220 + person.generation * 36),
   }))
 
   return {
@@ -193,5 +206,35 @@ export function buildFreeLayout(
       type: rel.type,
       verificationStatus: rel.verificationStatus,
     })),
+  }
+}
+
+function separateCards(nodes: GraphNode[], verticalTime: boolean) {
+  for (let pass = 0; pass < 48; pass += 1) {
+    let moved = false
+    for (let i = 0; i < nodes.length; i += 1) {
+      for (let j = i + 1; j < nodes.length; j += 1) {
+        const a = nodes[i]
+        const b = nodes[j]
+        const dx = (b.x ?? 0) - (a.x ?? 0)
+        const dy = (b.y ?? 0) - (a.y ?? 0)
+        const overlapX = (a.width + b.width) / 2 + 16 - Math.abs(dx)
+        const overlapY = (a.height + b.height) / 2 + 14 - Math.abs(dy)
+        if (overlapX <= 0 || overlapY <= 0) continue
+        moved = true
+        if (verticalTime) {
+          const push = overlapX / 2 + 0.5
+          const dir = dx === 0 ? (i % 2 === 0 ? 1 : -1) : Math.sign(dx)
+          a.x = (a.x ?? 0) - dir * push
+          b.x = (b.x ?? 0) + dir * push
+        } else {
+          const push = overlapY / 2 + 0.5
+          const dir = dy === 0 ? (i % 2 === 0 ? 1 : -1) : Math.sign(dy)
+          a.y = (a.y ?? 0) - dir * push
+          b.y = (b.y ?? 0) + dir * push
+        }
+      }
+    }
+    if (!moved) break
   }
 }

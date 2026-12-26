@@ -35,6 +35,14 @@ export function lifespanLabel(person: PersonRecord) {
   return death ? `${birth} – ${death}` : String(birth)
 }
 
+export function lifespanShort(person: PersonRecord) {
+  const birth = person.birthYear ?? (person.birthDate?.match(/(\d{4})/)?.[1] ?? '')
+  if (!birth) return ''
+  if (person.isLiving) return `${birth}–`
+  const death = person.deathYear ?? person.deathDate?.match(/(\d{4})/)?.[1]
+  return death ? `${birth}–${death}` : String(birth)
+}
+
 export function relativesOf(
   personId: string,
   payload: TreePayload,

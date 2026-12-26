@@ -47,12 +47,12 @@ export const BRANCH_LABELS: Record<Branch, string> = {
 }
 
 export const BRANCH_COLORS: Record<Branch, string> = {
-  probant: '#f5c542',
-  far_antilla: '#4cc9f0',
-  far_svanberg_warn: '#2dd4bf',
-  mor_morfar: '#fb923c',
-  mor_mormor: '#f472b6',
-  partner: '#a78bfa',
+  probant: '#2F523E',
+  far_antilla: '#3D5A73',
+  far_svanberg_warn: '#5B7364',
+  mor_morfar: '#9E6240',
+  mor_mormor: '#6E5463',
+  partner: '#6E675E',
 }
 
 export const VERIFICATION_LABELS: Record<VerificationStatus, string> = {

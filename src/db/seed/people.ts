@@ -49,43 +49,9 @@ export const seedPeople: SeedPerson[] = [
       'Probant. Uppvuxen i Fjällbacka, har bott i Uddevalla och bor i Länsmansgården, Göteborg.',
     biographyMd: `Glenn är utgångspunkten för hela släktforskningen och den vars fråga — *"Vad kommer jag från egentligen?"* — startade arbetet.
 
-Han växte upp i **Fjällbacka** i Tanums kommun. Senare bodde han på Norra Hamngatan 11 och Göteborgsvägen 8 i **Uddevalla**, innan han bosatte sig i **Länsmansgården i Göteborg**.
-
-Gift med Weronika Monika Dobrzycka; far till Leia Svanberg.`,
+Han växte upp i **Fjällbacka** i Tanums kommun. Senare bodde han på Norra Hamngatan 11 och Göteborgsvägen 8 i **Uddevalla**, innan han bosatte sig i **Länsmansgården i Göteborg**.`,
     openLeadsMd:
       'Förväxlingsvarning: Glenn Erik Svanberg (f. 1965, Ödsmål, Stenungsund) är en annan person och inte släkt.',
-    verificationStatus: 'verified',
-    isLiving: true,
-    sourceSlugs: ['glenn-familj'],
-  },
-  {
-    slug: 'weronika-monika-dobrzycka',
-    firstName: 'Weronika',
-    middleNames: 'Monika',
-    lastName: 'Dobrzycka',
-    displayName: 'Weronika Monika Dobrzycka',
-    gender: 'female',
-    generation: 1,
-    branch: 'partner',
-    birthPlace: 'Poznań, Polen',
-    summary: 'Hustru till Glenn. Kommer från Poznań i Polen. Mor till Leia.',
-    biographyMd: `Weronika kommer från **Poznań i Polen** och för in den polska grenen i familjens berättelse. Gift med Glenn Tomas Svanberg; mor till Leia Svanberg.`,
-    openLeadsMd:
-      'Öppna spår: För ett framtida kapitel om den polska grenen kan Weronikas föräldrar, mor- och farföräldrar samt orter kring Poznań dokumenteras framöver.',
-    verificationStatus: 'verified',
-    isLiving: true,
-    sourceSlugs: ['glenn-familj'],
-  },
-  {
-    slug: 'leia-svanberg',
-    firstName: 'Leia',
-    lastName: 'Svanberg',
-    displayName: 'Leia Svanberg',
-    gender: 'female',
-    generation: 0,
-    branch: 'probant',
-    summary: 'Dotter till Glenn och Weronika. 7 år i december 2026.',
-    biographyMd: `Leia är dotter till Glenn Tomas Svanberg och Weronika Monika Dobrzycka och var 7 år i december 2026. Hon bär vidare arv från Bohuslän, Finland och Polen.`,
     verificationStatus: 'verified',
     isLiving: true,
     sourceSlugs: ['glenn-familj'],
