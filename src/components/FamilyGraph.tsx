@@ -3,7 +3,7 @@ import { zoom, zoomIdentity, type ZoomTransform } from 'd3-zoom'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { isAliveInYear, lifespanShort } from '../lib/family.ts'
-import { ancestorIds, buildFamilyIndex, closeKinIds } from '../lib/kinship.ts'
+import { ancestorIds, buildFamilyIndex, lineageToFocus, linkOnLineage } from '../lib/kinship.ts'
 import {
   buildTreeLayout,
   type GenerationBand,
@@ -27,6 +27,7 @@ type Props = {
   recenterToken: number
   bottomInset?: number
   onSelect: (id: string) => void
+  onClear?: () => void
   onExpandFamily: (familyKey: string) => void
   onCameraSettled?: () => void
 }
@@ -46,6 +47,7 @@ export function FamilyGraph({
   recenterToken,
   bottomInset = 0,
   onSelect,
+  onClear,
   onExpandFamily,
   onCameraSettled,
 }: Props) {
@@ -58,6 +60,7 @@ export function FamilyGraph({
   const startIdsRef = useRef<string[]>([])
   const hoverRef = useRef<string | null>(null)
   const pointersRef = useRef(new Map<number, { x: number; y: number }>())
+  const pointerStartsRef = useRef(new Map<number, { x: number; y: number }>())
   const pinchRef = useRef<{ dist: number; transform: ZoomTransform } | null>(null)
   const fittedRef = useRef(false)
   const cameraKeyRef = useRef('')
@@ -85,27 +88,29 @@ export function FamilyGraph({
     [people, relationships],
   )
 
-  const neighborhood = useMemo(() => {
-    if (!selectedId) return null
-    return closeKinIds(selectedId, index)
-  }, [selectedId, index])
+  const lineage = useMemo(
+    () => lineageToFocus(selectedId, focusId, index),
+    [selectedId, focusId, index],
+  )
 
   const onSelectRef = useRef(onSelect)
+  const onClearRef = useRef(onClear)
   const onExpandRef = useRef(onExpandFamily)
   const onCameraSettledRef = useRef(onCameraSettled)
   const selectedIdRef = useRef(selectedId)
   const bottomInsetRef = useRef(bottomInset)
   const yearCursorRef = useRef(yearCursor)
   const highlightIdsRef = useRef(highlightIds)
-  const neighborhoodRef = useRef(neighborhood)
+  const lineageRef = useRef(lineage)
   onSelectRef.current = onSelect
+  onClearRef.current = onClear
   onExpandRef.current = onExpandFamily
   onCameraSettledRef.current = onCameraSettled
   selectedIdRef.current = selectedId
   bottomInsetRef.current = bottomInset
   yearCursorRef.current = yearCursor
   highlightIdsRef.current = highlightIds
-  neighborhoodRef.current = neighborhood
+  lineageRef.current = lineage
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -156,43 +161,44 @@ export function FamilyGraph({
       drawGenerationGuides(ctx, bandsRef.current, nodesRef.current)
 
       const lookup = nodeById()
-      const activeNeighborhood = neighborhoodRef.current
+      const activeLineage = lineageRef.current
       const activeYear = yearCursorRef.current
       const activeHighlights = highlightIdsRef.current
       const activeSelected = selectedIdRef.current
+      const lineageOn = activeLineage.active
 
       for (const link of linksRef.current) {
         const source = lookup.get(link.source)
         const target = lookup.get(link.target)
         if (!source || !target) continue
-        const family =
-          activeSelected != null &&
-          activeNeighborhood != null &&
-          activeNeighborhood.has(source.id) &&
-          activeNeighborhood.has(target.id) &&
-          (source.id === activeSelected || target.id === activeSelected)
+        const onLine = lineageOn && linkOnLineage(source.id, target.id, activeLineage.personIds)
         const dim =
-          (activeYear == null &&
-            activeNeighborhood != null &&
-            !(activeNeighborhood.has(source.id) && activeNeighborhood.has(target.id))) ||
-          (activeHighlights != null &&
+          (lineageOn && !onLine) ||
+          (!lineageOn &&
+            activeHighlights != null &&
             !(activeHighlights.has(source.id) && activeHighlights.has(target.id)))
-        drawLink(ctx, source, target, link.type, family, Boolean(dim))
+        drawLink(ctx, source, target, link.type, onLine, Boolean(dim))
       }
 
       for (const node of nodesRef.current) {
         if (node.kind === 'badge') {
-          drawBadge(ctx, node, node.id === hoverRef.current)
+          drawBadge(ctx, node, node.id === hoverRef.current, lineageOn)
           continue
         }
         const alive = activeYear == null ? true : isAliveInYear(node.person, activeYear)
+        const onLine = lineageOn && activeLineage.personIds.has(node.id)
         const dim =
           (!alive && activeYear != null) ||
-          (activeYear == null &&
-            activeNeighborhood != null &&
-            !activeNeighborhood.has(node.id)) ||
-          (activeHighlights != null && !activeHighlights.has(node.id))
-        drawCard(ctx, node, node.id === activeSelected, node.id === hoverRef.current, dim)
+          (lineageOn && !onLine) ||
+          (!lineageOn && activeHighlights != null && !activeHighlights.has(node.id))
+        drawCard(
+          ctx,
+          node,
+          node.id === activeSelected,
+          node.id === hoverRef.current,
+          dim,
+          onLine,
+        )
       }
 
       ctx.restore()
@@ -282,10 +288,13 @@ export function FamilyGraph({
       const minY = Math.min(...ys) - padding - 36
       const maxY = Math.max(...ys) + padding + 20
       const { width, height, inset, topPad } = viewMetrics()
-      const scale = Math.min(
-        maxScale,
-        (width - 28) / Math.max(maxX - minX, 1),
-        (height - inset - topPad - 16) / Math.max(maxY - minY, 1),
+      const scale = Math.max(
+        0.18,
+        Math.min(
+          maxScale,
+          (width - 28) / Math.max(maxX - minX, 1),
+          (height - inset - topPad - 16) / Math.max(maxY - minY, 1),
+        ),
       )
       const tx = width / 2 - scale * ((minX + maxX) / 2)
       let ty = (height - inset) / 2 - scale * ((minY + maxY) / 2)
@@ -322,11 +331,57 @@ export function FamilyGraph({
     const flyTo = (id: string) => {
       const node = nodesRef.current.find((item) => item.id === id)
       if (!node) return
-      const nearby = closeKinIds(id, index)
-      const framed = nodesRef.current
-        .filter((item) => item.kind === 'person' && (item.id === id || nearby.has(item.id)))
-        .map((item) => item.id)
-      frameNodes(framed.length > 0 ? framed : [id], 36, 1)
+      const { width, height, inset, topPad } = viewMetrics()
+      const transform = transformRef.current
+      const left = transform.x + (node.x - node.width / 2) * transform.k
+      const right = transform.x + (node.x + node.width / 2) * transform.k
+      const top = transform.y + (node.y - node.height / 2) * transform.k
+      const bottom = transform.y + (node.y + node.height / 2) * transform.k
+      const visible =
+        left >= 12 &&
+        right <= width - 12 &&
+        top >= topPad &&
+        bottom <= height - inset - 12
+      if (visible) return
+      const scale = transform.k
+      const tx = width / 2 - scale * node.x
+      const ty = (height - inset) / 2 - scale * node.y
+      applyTransform(tx, ty, scale)
+    }
+
+    const frameLineage = () => {
+      const ids = [...lineageRef.current.personIds]
+      const nodes = nodesRef.current.filter((node) => ids.includes(node.id) && node.kind === 'person')
+      if (nodes.length === 0) return
+      const selected =
+        nodes.find((node) => node.id === selectedIdRef.current) ??
+        nodes.slice().sort((a, b) => a.y - b.y)[0]
+      const xs = nodes.flatMap((node) => [node.x - node.width / 2, node.x + node.width / 2])
+      const ys = nodes.flatMap((node) => [node.y - node.height / 2, node.y + node.height / 2])
+      const minX = Math.min(...xs)
+      const maxX = Math.max(...xs)
+      const minY = Math.min(...ys)
+      const maxY = Math.max(...ys)
+      const { width, height, inset, topPad } = viewMetrics()
+      const fitScale = Math.min(
+        compact ? 0.95 : 1,
+        (width - 36) / Math.max(maxX - minX + 48, 1),
+        (height - inset - topPad - 24) / Math.max(maxY - minY + 56, 1),
+      )
+      const readable = compact ? 0.62 : 0.68
+      if (fitScale >= readable) {
+        frameNodes(ids, compact ? 18 : 36, compact ? 0.95 : 1)
+        return
+      }
+      const scale = readable
+      let tx = width / 2 - scale * selected.x
+      const selectedLeft = tx + scale * (selected.x - selected.width / 2)
+      const selectedRight = tx + scale * (selected.x + selected.width / 2)
+      if (selectedLeft < 16) tx += 16 - selectedLeft
+      if (selectedRight > width - 16) tx -= selectedRight - (width - 16)
+      const selectedTop = selected.y - selected.height / 2
+      const ty = topPad + 28 - scale * selectedTop
+      applyTransform(tx, ty, scale)
     }
 
     const flyToBand = (generation: number) => {
@@ -366,7 +421,9 @@ export function FamilyGraph({
 
     const onPointerDown = (event: PointerEvent) => {
       canvas.setPointerCapture(event.pointerId)
-      pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      const point = { x: event.clientX, y: event.clientY }
+      pointersRef.current.set(event.pointerId, point)
+      pointerStartsRef.current.set(event.pointerId, point)
       if (pointersRef.current.size === 2) {
         const pts = [...pointersRef.current.values()]
         pinchRef.current = {
@@ -403,14 +460,19 @@ export function FamilyGraph({
     }
 
     const onPointerUp = (event: PointerEvent) => {
-      const start = pointersRef.current.get(event.pointerId)
+      const start = pointerStartsRef.current.get(event.pointerId)
       pointersRef.current.delete(event.pointerId)
+      pointerStartsRef.current.delete(event.pointerId)
       if (pointersRef.current.size < 2) pinchRef.current = null
       if (!start) return
+      if (event.type === 'pointercancel') return
       const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8
       if (moved || pointersRef.current.size > 0) return
       const node = hitTest(event.clientX, event.clientY)
-      if (!node) return
+      if (!node) {
+        onClearRef.current?.()
+        return
+      }
       if (node.kind === 'badge' && node.familyKey) {
         onExpandRef.current(node.familyKey)
         flyToIdRef.current = node.person.id
@@ -444,7 +506,7 @@ export function FamilyGraph({
     flyToGenerationRef.current = null
     onCameraSettledRef.current?.()
 
-    const api = { fit: fitStart, flyTo, flyToBand, draw, zoomBy }
+    const api = { fit: fitStart, flyTo, flyToBand, frameLineage, draw, zoomBy }
     ;(wrap as HTMLDivElement & { graphApi?: typeof api }).graphApi = api
 
     return () => {
@@ -462,7 +524,7 @@ export function FamilyGraph({
       | (HTMLDivElement & { graphApi?: { draw: () => void } })
       | null
     wrap?.graphApi?.draw()
-  }, [selectedId, highlightIds, yearCursor, neighborhood])
+  }, [selectedId, highlightIds, yearCursor, lineage])
 
   useEffect(() => {
     if (!flyToId) return
@@ -491,11 +553,11 @@ export function FamilyGraph({
   }, [recenterToken, onCameraSettled])
 
   useEffect(() => {
-    if (!selectedId || bottomInset <= 0) return
+    if (!selectedId) return
     const wrap = wrapRef.current as
-      | (HTMLDivElement & { graphApi?: { flyTo: (id: string) => void } })
+      | (HTMLDivElement & { graphApi?: { frameLineage: () => void } })
       | null
-    wrap?.graphApi?.flyTo(selectedId)
+    wrap?.graphApi?.frameLineage()
   }, [bottomInset, selectedId])
 
   const callApi = (method: 'fit' | 'zoomIn' | 'zoomOut') => {
@@ -514,7 +576,7 @@ export function FamilyGraph({
   }
 
   return (
-    <div ref={wrapRef} className="graph-wrap">
+    <div ref={wrapRef} className={`graph-wrap ${bottomInset > 0 ? 'with-sheet' : ''}`}>
       <canvas ref={canvasRef} className="graph-canvas" />
       <div className="graph-tools">
         <button type="button" aria-label="Zooma in" onClick={() => callApi('zoomIn')}>
@@ -584,9 +646,9 @@ function drawLink(
   dim: boolean,
 ) {
   ctx.save()
-  ctx.globalAlpha = dim ? 0.16 : 1
+  ctx.globalAlpha = dim ? 0.14 : 1
   ctx.strokeStyle = family ? '#2F523E' : '#CFC6B6'
-  ctx.lineWidth = family ? 1.7 : 1.15
+  ctx.lineWidth = family ? 2.6 : 1.15
   ctx.beginPath()
   if (type === 'spouse_of') {
     const left = source.x < target.x ? source : target
@@ -608,10 +670,16 @@ function drawLink(
   ctx.restore()
 }
 
-function drawBadge(ctx: CanvasRenderingContext2D, node: GraphNode, hover: boolean) {
+function drawBadge(
+  ctx: CanvasRenderingContext2D,
+  node: GraphNode,
+  hover: boolean,
+  dimmed: boolean,
+) {
   const x = node.x - node.width / 2
   const y = node.y - node.height / 2
   ctx.save()
+  ctx.globalAlpha = dimmed ? 0.28 : 1
   roundRect(ctx, x, y, node.width, node.height, 16)
   ctx.fillStyle = hover ? '#F2EDE4' : '#FFFFFF'
   ctx.fill()
@@ -632,20 +700,21 @@ function drawCard(
   selected: boolean,
   hover: boolean,
   dim: boolean,
+  onLine: boolean,
 ) {
   const x = node.x - node.width / 2
   const y = node.y - node.height / 2
   ctx.save()
-  ctx.globalAlpha = dim ? 0.28 : 1
+  ctx.globalAlpha = dim ? 0.26 : 1
   roundRect(ctx, x, y, node.width, node.height, 10)
-  ctx.fillStyle = '#FFFFFF'
+  ctx.fillStyle = onLine ? '#F7F6F1' : '#FFFFFF'
   ctx.fill()
-  ctx.lineWidth = selected ? 1.6 : 1
-  ctx.strokeStyle = selected ? '#2F523E' : hover ? '#C9BBA6' : '#E4DDD0'
+  ctx.lineWidth = onLine || selected ? 2.1 : 1
+  ctx.strokeStyle = onLine || selected ? '#2F523E' : hover ? '#C9BBA6' : '#E4DDD0'
   ctx.stroke()
 
-  ctx.fillStyle = BRANCH_COLORS[node.person.branch]
-  ctx.fillRect(x, y + 8, 3, node.height - 16)
+  ctx.fillStyle = onLine ? '#2F523E' : BRANCH_COLORS[node.person.branch]
+  ctx.fillRect(x, y + 8, onLine ? 4 : 3, node.height - 16)
 
   ctx.fillStyle = '#1E1C19'
   ctx.font = '600 13px Newsreader, Georgia, serif'

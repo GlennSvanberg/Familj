@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 
@@ -38,6 +38,7 @@ export function Explorer({ payload }: { payload: TreePayload }) {
   const [showSiblings, setShowSiblings] = useState(false)
   const [expandedFamilyKeys, setExpandedFamilyKeys] = useState<string[]>([])
   const [recenterToken, setRecenterToken] = useState(0)
+  const suppressCanvasClick = useRef(false)
 
   const glennId = payload.people.find((person) => person.slug === 'glenn-tomas-svanberg')?.id ?? null
   const [focusId, setFocusId] = useState<string | null>(glennId)
@@ -133,6 +134,32 @@ export function Explorer({ payload }: { payload: TreePayload }) {
     setSheetExpanded(false)
   }
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (filterOpen) {
+        setFilterOpen(false)
+        return
+      }
+      if (sheetOpen) closeInspector()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [filterOpen, sheetOpen])
+
+  useEffect(() => {
+    if (!filterOpen) return
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target?.closest('.filter-wrap')) {
+        suppressCanvasClick.current = true
+        setFilterOpen(false)
+      }
+    }
+    window.addEventListener('pointerdown', onPointer)
+    return () => window.removeEventListener('pointerdown', onPointer)
+  }, [filterOpen])
+
   const clearCameraTargets = useCallback(() => {
     setFlyToId(null)
     setFlyToGeneration(null)
@@ -169,6 +196,8 @@ export function Explorer({ payload }: { payload: TreePayload }) {
                 setView('people')
                 setFlyToId(null)
                 setFlyToGeneration(null)
+                setSheetOpen(false)
+                setSheetExpanded(false)
               }}
             >
               Personer
@@ -218,7 +247,11 @@ export function Explorer({ payload }: { payload: TreePayload }) {
         </div>
       </header>
 
-      <main className={`stage ${selected && sheetOpen ? 'with-inspector' : ''}`}>
+      <main
+        className={`stage ${selected && sheetOpen ? 'with-inspector' : ''} ${
+          selected && sheetOpen && isMobile ? (sheetExpanded ? 'sheet-expanded' : 'sheet-compact') : ''
+        }`}
+      >
         {view === 'tree' ? (
           <>
             <div className="tree-toolbar">
@@ -260,13 +293,51 @@ export function Explorer({ payload }: { payload: TreePayload }) {
               >
                 Syskon
               </button>
-              <button
-                type="button"
-                className={`chip ${filterOpen ? 'active' : ''}`}
-                onClick={() => setFilterOpen((open) => !open)}
-              >
-                Filter
-              </button>
+              <div className="filter-wrap">
+                <button
+                  type="button"
+                  className={`chip ${filterOpen ? 'active' : ''}`}
+                  aria-expanded={filterOpen}
+                  onClick={() => setFilterOpen((open) => !open)}
+                >
+                  Filter
+                </button>
+                {filterOpen ? (
+                  <div className="filter-pop">
+                    <label>
+                      Gren
+                      <select value={branch} onChange={(e) => setBranch(e.target.value)}>
+                        <option value="">Alla grenar</option>
+                        {BRANCHES.map((item) => (
+                          <option key={item} value={item}>
+                            {BRANCH_LABELS[item]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={yearEnabled}
+                        onChange={(e) => {
+                          setYearEnabled(e.target.checked)
+                          setYearCursor(e.target.checked ? 1900 : null)
+                        }}
+                      />
+                      Visa vilka som levde ett visst år
+                    </label>
+                    <input
+                      type="range"
+                      min={1720}
+                      max={2026}
+                      disabled={!yearEnabled}
+                      value={yearCursor ?? 1900}
+                      onChange={(e) => setYearCursor(Number(e.target.value))}
+                    />
+                    <span className="muted">{yearEnabled ? `År ${yearCursor}` : 'Alla år'}</span>
+                  </div>
+                ) : null}
+              </div>
               <div className="generation-rail" aria-label="Hoppa till generation">
                 {generations.map((generation) => (
                   <button
@@ -297,13 +368,27 @@ export function Explorer({ payload }: { payload: TreePayload }) {
               recenterToken={recenterToken}
               bottomInset={
                 isMobile && sheetOpen
-                  ? Math.round((sheetExpanded ? 0.92 : 0.46) * viewportHeight)
+                  ? sheetExpanded
+                    ? Math.round(0.88 * viewportHeight)
+                    : 148
                   : 0
               }
               onSelect={(id) => {
+                if (suppressCanvasClick.current) {
+                  suppressCanvasClick.current = false
+                  return
+                }
                 setSelectedId(id)
                 setSheetOpen(true)
-                setFlyToId(id)
+                setSheetExpanded(false)
+                setFlyToId(null)
+              }}
+              onClear={() => {
+                if (suppressCanvasClick.current) {
+                  suppressCanvasClick.current = false
+                  return
+                }
+                closeInspector()
               }}
               onExpandFamily={(key) => {
                 setExpandedFamilyKeys((keys) => (keys.includes(key) ? keys : [...keys, key]))
@@ -328,46 +413,6 @@ export function Explorer({ payload }: { payload: TreePayload }) {
           </div>
         )}
 
-        {view === 'tree' ? (
-          <div className="filter-dock">
-            {filterOpen ? (
-              <div className="filter-pop">
-                <label>
-                  Gren
-                  <select value={branch} onChange={(e) => setBranch(e.target.value)}>
-                    <option value="">Alla grenar</option>
-                    {BRANCHES.map((item) => (
-                      <option key={item} value={item}>
-                        {BRANCH_LABELS[item]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={yearEnabled}
-                    onChange={(e) => {
-                      setYearEnabled(e.target.checked)
-                      setYearCursor(e.target.checked ? 1900 : null)
-                    }}
-                  />
-                  Visa vilka som levde ett visst år
-                </label>
-                <input
-                  type="range"
-                  min={1720}
-                  max={2026}
-                  disabled={!yearEnabled}
-                  value={yearCursor ?? 1900}
-                  onChange={(e) => setYearCursor(Number(e.target.value))}
-                />
-                <span className="muted">{yearEnabled ? `År ${yearCursor}` : 'Alla år'}</span>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
         {selected && sheetOpen ? (
           <div className={`inspector open ${sheetExpanded ? 'expanded' : ''}`}>
             <PersonPanel
@@ -377,8 +422,11 @@ export function Explorer({ payload }: { payload: TreePayload }) {
               onExplore={exploreBranch}
               onEdit={() => setEditor('edit')}
               onClose={closeInspector}
+              compact={isMobile}
               sheetExpanded={sheetExpanded}
               onToggleSheet={() => setSheetExpanded((value) => !value)}
+              onExpandSheet={() => setSheetExpanded(true)}
+              onCollapseSheet={() => setSheetExpanded(false)}
             />
           </div>
         ) : null}

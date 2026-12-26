@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import Markdown from 'react-markdown'
 
 import { lifespanLabel, relativesOf } from '../lib/family.ts'
@@ -13,6 +13,9 @@ type Props = {
   onClose: () => void
   sheetExpanded?: boolean
   onToggleSheet?: () => void
+  onExpandSheet?: () => void
+  onCollapseSheet?: () => void
+  compact?: boolean
 }
 
 export function PersonPanel({
@@ -24,20 +27,53 @@ export function PersonPanel({
   onClose,
   sheetExpanded = false,
   onToggleSheet,
+  onExpandSheet,
+  onCollapseSheet,
+  compact = false,
 }: Props) {
   const relatives = relativesOf(person.id, payload)
   const sourceLinks = payload.personSources.filter((link) => link.personId === person.id)
   const [sourcesOpen, setSourcesOpen] = useState(false)
+  const dragStart = useRef<number | null>(null)
   const places = [person.birthPlace, person.deathPlace].filter(Boolean).join(' · ')
+  const showDetails = !compact || sheetExpanded
+
+  const finishHandleDrag = (clientY: number) => {
+    if (dragStart.current == null) return
+    const delta = clientY - dragStart.current
+    dragStart.current = null
+    if (delta < -24) onExpandSheet?.()
+    else if (delta > 32) {
+      if (sheetExpanded) onCollapseSheet?.()
+      else onClose()
+    } else {
+      onToggleSheet?.()
+    }
+  }
+
+  const onHandlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    dragStart.current = event.clientY
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  const onHandlePointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    finishHandleDrag(event.clientY)
+  }
 
   return (
-    <aside className="person-panel">
-      <div className="panel-handle" />
-      {onToggleSheet ? (
-        <button type="button" className="sheet-expand" onClick={onToggleSheet}>
-          {sheetExpanded ? 'Visa mindre' : 'Visa mer'}
-        </button>
-      ) : null}
+    <aside className={`person-panel ${compact && !sheetExpanded ? 'compact' : ''}`}>
+      {compact ? (
+        <button
+          type="button"
+          className="panel-handle"
+          aria-label={sheetExpanded ? 'Visa mindre' : 'Dra upp för mer'}
+          onPointerDown={onHandlePointerDown}
+          onPointerUp={onHandlePointerUp}
+          onPointerCancel={onHandlePointerUp}
+        />
+      ) : (
+        <div className="panel-handle" />
+      )}
 
       <header className="panel-head">
         <div>
@@ -52,28 +88,34 @@ export function PersonPanel({
         </button>
       </header>
 
-      {onExplore ? (
+      {compact && !sheetExpanded ? (
+        <p className="sheet-hint">Dra upp eller tryck på handtaget för berättelse och källor</p>
+      ) : null}
+
+      {showDetails && onExplore ? (
         <button type="button" className="text-button explore-branch" onClick={() => onExplore(person.id)}>
-          Utforska den här grenen
+          Visa den här grenen
         </button>
       ) : null}
 
-      <section>
-        <h3>Närmaste familj</h3>
-        <RelativeGroup title="Föräldrar" people={relatives.parents} onFocus={onFocus} />
-        <RelativeGroup title="Partner" people={relatives.spouses} onFocus={onFocus} />
-        <RelativeGroup title="Barn" people={relatives.children} onFocus={onFocus} />
-        <RelativeGroup title="Syskon" people={relatives.siblings} onFocus={onFocus} />
-        {relatives.parents.length +
-          relatives.spouses.length +
-          relatives.children.length +
-          relatives.siblings.length ===
-        0 ? (
-          <p className="muted">Inga registrerade släktingar.</p>
-        ) : null}
-      </section>
+      {showDetails ? (
+        <section>
+          <h3>Familj</h3>
+          <RelativeGroup title="Föräldrar" people={relatives.parents} onFocus={onFocus} />
+          <RelativeGroup title="Partner" people={relatives.spouses} onFocus={onFocus} />
+          <RelativeGroup title="Barn" people={relatives.children} onFocus={onFocus} />
+          <RelativeGroup title="Syskon" people={relatives.siblings} onFocus={onFocus} />
+          {relatives.parents.length +
+            relatives.spouses.length +
+            relatives.children.length +
+            relatives.siblings.length ===
+          0 ? (
+            <p className="muted">Inga registrerade släktingar.</p>
+          ) : null}
+        </section>
+      ) : null}
 
-      {person.biographyMd || person.summary ? (
+      {showDetails && (person.biographyMd || person.summary) ? (
         <section>
           <h3>Berättelse</h3>
           <div className="md">
@@ -82,7 +124,7 @@ export function PersonPanel({
         </section>
       ) : null}
 
-      {sourceLinks.length > 0 ? (
+      {showDetails && sourceLinks.length > 0 ? (
         <section>
           <button
             type="button"
@@ -114,9 +156,11 @@ export function PersonPanel({
         </section>
       ) : null}
 
-      <button type="button" className="text-button edit-link" onClick={onEdit}>
-        Redigera
-      </button>
+      {showDetails ? (
+        <button type="button" className="text-button edit-link" onClick={onEdit}>
+          Redigera
+        </button>
+      ) : null}
     </aside>
   )
 }
