@@ -16,9 +16,19 @@ type Props = {
   onFocus: (id: string) => void
   onEdit: () => void
   onClose: () => void
+  sheetExpanded?: boolean
+  onToggleSheet?: () => void
 }
 
-export function PersonPanel({ person, payload, onFocus, onEdit, onClose }: Props) {
+export function PersonPanel({
+  person,
+  payload,
+  onFocus,
+  onEdit,
+  onClose,
+  sheetExpanded = false,
+  onToggleSheet,
+}: Props) {
   const relatives = relativesOf(person.id, payload)
   const events = payload.events
     .filter((event) => event.personId === person.id)
@@ -28,6 +38,11 @@ export function PersonPanel({ person, payload, onFocus, onEdit, onClose }: Props
   return (
     <aside className="person-panel">
       <div className="panel-handle" />
+      {onToggleSheet ? (
+        <button type="button" className="sheet-expand" onClick={onToggleSheet}>
+          {sheetExpanded ? 'Visa mindre' : 'Visa mer'}
+        </button>
+      ) : null}
       <header className="panel-head">
         <div>
           <p className="eyebrow">Generation {person.generation}</p>

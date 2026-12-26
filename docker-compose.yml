@@ -24,6 +24,7 @@ services:
       SEED_ON_START: "true"
       HOST: 0.0.0.0
       PORT: 3000
+      PUBLIC_ORIGIN: https://familj.glennsvanberg.se
     depends_on:
       db:
         condition: service_healthy

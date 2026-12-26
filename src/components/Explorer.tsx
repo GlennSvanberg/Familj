@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 
@@ -41,6 +41,25 @@ export function Explorer({ payload }: { payload: TreePayload }) {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [sheetExpanded, setSheetExpanded] = useState(false)
+  const [isMobile, setIsMobile] = useState(false)
+  const [viewportHeight, setViewportHeight] = useState(812)
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 899px)')
+    const sync = () => {
+      setIsMobile(media.matches)
+      setViewportHeight(window.innerHeight)
+    }
+    sync()
+    media.addEventListener('change', sync)
+    window.addEventListener('resize', sync)
+    return () => {
+      media.removeEventListener('change', sync)
+      window.removeEventListener('resize', sync)
+    }
+  }, [])
+
+  const clearFly = useCallback(() => setFlyToId(null), [])
 
   const filtered = useMemo(() => {
     return payload.people.filter((person) => {
@@ -195,13 +214,17 @@ export function Explorer({ payload }: { payload: TreePayload }) {
             yearCursor={yearEnabled ? yearCursor : null}
             mode={view === 'time' ? 'time' : 'free'}
             flyToId={flyToId}
-            bottomInset={sheetOpen ? 320 : 0}
+            bottomInset={
+              isMobile && sheetOpen
+                ? Math.round((sheetExpanded ? 0.92 : 0.42) * viewportHeight)
+                : 0
+            }
             onSelect={(id) => {
               setSelectedId(id)
               setSheetOpen(true)
               setFlyToId(id)
             }}
-            onFlyComplete={() => setFlyToId(null)}
+            onFlyComplete={clearFly}
           />
         ) : null}
 
@@ -272,13 +295,6 @@ export function Explorer({ payload }: { payload: TreePayload }) {
 
         {selected ? (
           <div className={`inspector ${sheetOpen ? 'open' : ''} ${sheetExpanded ? 'expanded' : ''}`}>
-            <button
-              type="button"
-              className="sheet-expand"
-              onClick={() => setSheetExpanded((value) => !value)}
-            >
-              {sheetExpanded ? 'Visa mindre' : 'Visa mer'}
-            </button>
             <PersonPanel
               person={selected}
               payload={payload}
@@ -288,6 +304,8 @@ export function Explorer({ payload }: { payload: TreePayload }) {
                 setSheetOpen(false)
                 setSheetExpanded(false)
               }}
+              sheetExpanded={sheetExpanded}
+              onToggleSheet={() => setSheetExpanded((value) => !value)}
             />
           </div>
         ) : null}

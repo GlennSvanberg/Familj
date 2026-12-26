@@ -1,5 +1,6 @@
 import {
   forceCollide,
+  forceManyBody,
   forceSimulation,
   forceX,
   forceY,
@@ -81,14 +82,15 @@ export function buildTimeLayout(
     }
   }
 
-  const placed = new Set<string>()
+  const timeTarget = new Map<string, number>()
   for (const node of nodes) {
-    if (placed.has(node.id)) continue
-    const partnerId = (spouses.get(node.id) ?? [])[0]
-    const partner = partnerId ? byId.get(partnerId) : undefined
-    if (!partner) continue
-    const year = Math.round((yearOf(node.person) + yearOf(partner.person)) / 2)
-    const timePos = timeToAxis(year, axisLength)
+    timeTarget.set(node.id, timeToAxis(yearOf(node.person), axisLength))
+  }
+
+  const placed = new Set<string>()
+  const placePair = (node: GraphNode, partner: GraphNode, timePos: number) => {
+    timeTarget.set(node.id, timePos)
+    timeTarget.set(partner.id, timePos)
     if (verticalTime) {
       node.y = timePos
       partner.y = timePos
@@ -106,20 +108,55 @@ export function buildTimeLayout(
     placed.add(partner.id)
   }
 
+  for (const node of nodes) {
+    if (placed.has(node.id)) continue
+    const partnerId = (spouses.get(node.id) ?? []).find((id) => byId.has(id) && !placed.has(id))
+    const partner = partnerId ? byId.get(partnerId) : undefined
+    if (!partner) continue
+    const year = Math.round((yearOf(node.person) + yearOf(partner.person)) / 2)
+    placePair(node, partner, timeToAxis(year, axisLength))
+  }
+
+  for (const node of nodes) {
+    if (placed.has(node.id)) continue
+    const partnerId = (spouses.get(node.id) ?? []).find((id) => placed.has(id))
+    const partner = partnerId ? byId.get(partnerId) : undefined
+    if (!partner) continue
+    const timePos = timeTarget.get(partner.id) ?? timeToAxis(yearOf(partner.person), axisLength)
+    timeTarget.set(node.id, timePos)
+    if (verticalTime) {
+      node.y = timePos
+      node.x = (partner.x ?? 0) + 60
+    } else {
+      node.x = timePos
+      node.y = (partner.y ?? 0) + 60
+    }
+    placed.add(node.id)
+  }
+
+  const laneTarget = new Map(nodes.map((node) => [node.id, verticalTime ? node.x ?? 0 : node.y ?? 0]))
+
   const simulation = forceSimulation(nodes)
     .force(
       'lane',
       verticalTime
-        ? forceX<GraphNode>((node) => node.x ?? 0).strength(0.35)
-        : forceY<GraphNode>((node) => node.y ?? 0).strength(0.35),
+        ? forceX<GraphNode>((node) => laneTarget.get(node.id) ?? 0).strength(0.28)
+        : forceY<GraphNode>((node) => laneTarget.get(node.id) ?? 0).strength(0.28),
     )
-    .force('collide', forceCollide<GraphNode>((node) => node.radius + 12).iterations(3))
+    .force(
+      'time',
+      verticalTime
+        ? forceY<GraphNode>((node) => timeTarget.get(node.id) ?? 0).strength(1)
+        : forceX<GraphNode>((node) => timeTarget.get(node.id) ?? 0).strength(1),
+    )
+    .force('spread', forceManyBody<GraphNode>().strength(-22))
+    .force('collide', forceCollide<GraphNode>((node) => node.radius + 14).iterations(4))
     .stop()
 
-  for (let i = 0; i < 90; i += 1) simulation.tick()
+  for (let i = 0; i < 120; i += 1) simulation.tick()
 
   for (const node of nodes) {
-    const timePos = timeToAxis(yearOf(node.person), axisLength)
+    const timePos = timeTarget.get(node.id) ?? timeToAxis(yearOf(node.person), axisLength)
     if (verticalTime) node.y = timePos
     else node.x = timePos
   }

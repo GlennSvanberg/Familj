@@ -86,7 +86,7 @@ button {
 .filter-toggle { display: none; }
 
 .year-bar input[type='range'] { flex: 1 1 140px; min-height: 44px; }
-.year-bar input[type='checkbox'] { width: 28px; height: 28px; min-height: 28px; }
+.year-bar input[type='checkbox'] { width: 44px; height: 44px; min-height: 44px; }
 .sheet-expand { display: none; }
 .desktop-only { display: inline-flex; }
 
@@ -226,7 +226,7 @@ button {
     padding: 0.4rem 0.7rem;
     flex-wrap: wrap;
   }
-  .topbar .eyebrow { display: none; }
+  .topbar .eyebrow { display: block; }
   .desktop-only { display: none; }
   .inspector {
     display: block;
@@ -248,6 +248,6 @@ button {
   .inspector.expanded { height: 92dvh; max-height: 92dvh; }
   .person-panel { max-height: calc(38dvh - 52px); height: auto; }
   .inspector.expanded .person-panel { max-height: calc(92dvh - 52px); }
-  .sheet-expand { display: inline-flex; margin: 0.45rem 0.8rem 0; }
+  .sheet-expand { display: inline-flex; margin: 0 0 0.55rem; }
   .graph-tools { bottom: 16px; }
 }
