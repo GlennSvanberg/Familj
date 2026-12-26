@@ -1,5 +1,6 @@
 {
   "name": "slakten-svanberg",
+  "packageManager": "pnpm@10.34.10",
   "private": true,
   "type": "module",
   "imports": {
