@@ -1,24 +1,17 @@
-import { forceCenter, forceLink, forceManyBody, forceSimulation } from 'd3-force'
+import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation } from 'd3-force'
 import { select } from 'd3-selection'
 import { zoom, zoomIdentity, type ZoomTransform } from 'd3-zoom'
 import { useEffect, useMemo, useRef } from 'react'
 
-import { isAliveInYear, neighborhoodIds } from '../lib/family.ts'
+import { isAliveInYear, lifespanShort, neighborhoodIds } from '../lib/family.ts'
 import {
-  ERA_MARKS,
-  GENERATION_YEARS,
   buildFreeLayout,
   buildTimeLayout,
   timeToAxis,
   type GraphLink,
   type GraphNode,
 } from '../lib/layout.ts'
-import {
-  BRANCH_COLORS,
-  RELATIONSHIP_LABELS,
-  type PersonRecord,
-  type RelationshipRecord,
-} from '../lib/types.ts'
+import { BRANCH_COLORS, type PersonRecord, type RelationshipRecord } from '../lib/types.ts'
 
 type ViewMode = 'time' | 'free'
 
@@ -34,6 +27,13 @@ type Props = {
   onSelect: (id: string) => void
   onFlyComplete: () => void
 }
+
+const CENTURY_MARKS = [
+  { year: 1700, label: '1700-tal' },
+  { year: 1800, label: '1800-tal' },
+  { year: 1900, label: '1900-tal' },
+  { year: 2000, label: '2000-tal' },
+]
 
 export function FamilyGraph({
   people,
@@ -53,7 +53,6 @@ export function FamilyGraph({
   const nodesRef = useRef<GraphNode[]>([])
   const linksRef = useRef<GraphLink[]>([])
   const hoverRef = useRef<string | null>(null)
-  const dragNodeRef = useRef<GraphNode | null>(null)
   const pointersRef = useRef(new Map<number, { x: number; y: number }>())
   const pinchRef = useRef<{ dist: number; transform: ZoomTransform } | null>(null)
 
@@ -81,7 +80,7 @@ export function FamilyGraph({
     if (!canvas || !wrap) return
 
     const verticalTime = wrap.clientWidth < 768
-    const axisLength = mode === 'time' ? (verticalTime ? 2200 : 2800) : 900
+    const axisLength = mode === 'time' ? (verticalTime ? 2800 : 3400) : 1100
     const layout =
       mode === 'time'
         ? buildTimeLayout(people, relationships, axisLength, verticalTime)
@@ -97,10 +96,11 @@ export function FamilyGraph({
           'link',
           forceLink<GraphNode, GraphLink>(layout.links)
             .id((node) => node.id)
-            .distance((link) => (link.type === 'spouse_of' ? 70 : 110))
-            .strength(0.35),
+            .distance((link) => (link.type === 'spouse_of' ? 190 : 230))
+            .strength(0.28),
         )
-        .force('charge', forceManyBody().strength(-220))
+        .force('charge', forceManyBody().strength(-420))
+        .force('collide', forceCollide<GraphNode>((node) => node.radius + 8).iterations(3))
         .force('center', forceCenter(0, 0))
         .alpha(0.9)
     }
@@ -123,35 +123,42 @@ export function FamilyGraph({
       const width = wrap.clientWidth
       const height = wrap.clientHeight
       const transform = transformRef.current
-      const dark = document.documentElement.dataset.theme !== 'light'
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, width, height)
-      ctx.fillStyle = dark ? '#0b1220' : '#eef3f8'
+      ctx.fillStyle = '#FAF8F4'
       ctx.fillRect(0, 0, width, height)
 
       ctx.save()
       ctx.translate(transform.x, transform.y)
       ctx.scale(transform.k, transform.k)
 
-      if (mode === 'time') {
-        drawTimeBands(ctx, axisLength, verticalTime, dark)
-      }
+      if (mode === 'time') drawCenturyGuides(ctx, axisLength, verticalTime)
 
       const lookup = nodeById()
       const activeNeighborhood = neighborhoodRef.current
       const activeYear = yearCursorRef.current
       const activeHighlights = highlightIdsRef.current
       const activeSelected = selectedIdRef.current
+
       for (const link of linksRef.current) {
         const source =
           typeof link.source === 'string' ? lookup.get(link.source) : link.source
         const target =
           typeof link.target === 'string' ? lookup.get(link.target) : link.target
         if (!source || !target) continue
+        const family =
+          activeSelected != null &&
+          activeNeighborhood != null &&
+          activeNeighborhood.has(source.id) &&
+          activeNeighborhood.has(target.id) &&
+          (source.id === activeSelected || target.id === activeSelected)
         const dim =
-          activeNeighborhood &&
-          !(activeNeighborhood.has(source.id) && activeNeighborhood.has(target.id))
-        drawLink(ctx, source, target, link, Boolean(dim), dark)
+          (activeYear == null &&
+            activeNeighborhood != null &&
+            !(activeNeighborhood.has(source.id) && activeNeighborhood.has(target.id))) ||
+          (activeHighlights != null &&
+            !(activeHighlights.has(source.id) && activeHighlights.has(target.id)))
+        drawLink(ctx, source, target, family, Boolean(dim))
       }
 
       for (const node of nodesRef.current) {
@@ -162,21 +169,12 @@ export function FamilyGraph({
             activeNeighborhood != null &&
             !activeNeighborhood.has(node.id)) ||
           (activeHighlights != null && !activeHighlights.has(node.id))
-        drawNode(
-          ctx,
-          node,
-          node.id === activeSelected,
-          node.id === hoverRef.current,
-          dim,
-          dark,
-        )
+        drawCard(ctx, node, node.id === activeSelected, node.id === hoverRef.current, dim)
       }
 
       ctx.restore()
 
-      if (mode === 'time') {
-        drawEraLabels(ctx, axisLength, verticalTime, transform, width, height, dark)
-      }
+      if (mode === 'time') drawCenturyLabels(ctx, axisLength, verticalTime, transform, width, height)
     }
 
     const hitTest = (clientX: number, clientY: number) => {
@@ -186,20 +184,20 @@ export function FamilyGraph({
       const y = (clientY - rect.top - transform.y) / transform.k
       for (let i = nodesRef.current.length - 1; i >= 0; i -= 1) {
         const node = nodesRef.current[i]
-        const dx = (node.x ?? 0) - x
-        const dy = (node.y ?? 0) - y
-        if (dx * dx + dy * dy <= (node.radius + 8) ** 2) return node
+        const left = (node.x ?? 0) - node.width / 2
+        const top = (node.y ?? 0) - node.height / 2
+        if (x >= left && x <= left + node.width && y >= top && y <= top + node.height) {
+          return node
+        }
       }
       return null
     }
 
     const zoomBehavior = zoom<HTMLCanvasElement, unknown>()
-      .scaleExtent([0.15, 4])
+      .scaleExtent([0.18, 2.4])
       .filter((event) => {
         if (event.type === 'wheel') return true
-        if (event.type === 'mousedown' && hitTest(event.clientX, event.clientY)) {
-          return false
-        }
+        if (event.type === 'mousedown' && hitTest(event.clientX, event.clientY)) return false
         return !event.ctrlKey || event.type === 'wheel'
       })
       .on('zoom', (event) => {
@@ -214,34 +212,39 @@ export function FamilyGraph({
     const fit = () => {
       const nodes = nodesRef.current
       if (nodes.length === 0) return
-      const xs = nodes.map((node) => node.x ?? 0)
-      const ys = nodes.map((node) => node.y ?? 0)
-      let minX = Math.min(...xs) - (verticalTime ? 56 : 80)
-      let maxX = Math.max(...xs) + 80
-      let minY = Math.min(...ys) - (verticalTime ? 80 : 48)
-      let maxY = Math.max(...ys) + 80
+      const xs = nodes.flatMap((node) => [
+        (node.x ?? 0) - node.width / 2,
+        (node.x ?? 0) + node.width / 2,
+      ])
+      const ys = nodes.flatMap((node) => [
+        (node.y ?? 0) - node.height / 2,
+        (node.y ?? 0) + node.height / 2,
+      ])
+      let minX = Math.min(...xs) - 48
+      let maxX = Math.max(...xs) + 48
+      let minY = Math.min(...ys) - 48
+      let maxY = Math.max(...ys) + 48
       if (mode === 'time') {
-        const start = timeToAxis(ERA_MARKS[0], axisLength)
-        const end = timeToAxis(ERA_MARKS[ERA_MARKS.length - 1], axisLength)
+        const start = timeToAxis(1700, axisLength)
+        const end = timeToAxis(2026, axisLength)
         if (verticalTime) {
-          minY = Math.min(minY, start - 28)
-          maxY = Math.max(maxY, end + 28)
+          minY = Math.min(minY, start - 36)
+          maxY = Math.max(maxY, end + 36)
         } else {
-          minX = Math.min(minX, start - 28)
-          maxX = Math.max(maxX, end + 48)
+          minX = Math.min(minX, start - 36)
+          maxX = Math.max(maxX, end + 36)
         }
       }
       const width = wrap.clientWidth
       const height = wrap.clientHeight
       const inset = bottomInsetRef.current
       const scale = Math.min(
-        1.15,
-        0.92 / Math.max((maxX - minX) / width, (maxY - minY) / Math.max(height - inset, 120)),
+        1,
+        0.9 / Math.max((maxX - minX) / width, (maxY - minY) / Math.max(height - inset, 120)),
       )
       const tx = width / 2 - scale * ((minX + maxX) / 2)
       const ty = (height - inset) / 2 - scale * ((minY + maxY) / 2)
-      const next = zoomIdentity.translate(tx, ty).scale(scale)
-      selection.call(zoomBehavior.transform, next)
+      selection.call(zoomBehavior.transform, zoomIdentity.translate(tx, ty).scale(scale))
     }
 
     const flyTo = (id: string) => {
@@ -250,13 +253,44 @@ export function FamilyGraph({
       const width = wrap.clientWidth
       const height = wrap.clientHeight
       const inset = bottomInsetRef.current
-      const scale = Math.max(transformRef.current.k, 0.9)
+      const nearby = neighborhoodIds(id, relationships)
+      const framed = nodesRef.current.filter((item) => nearby.has(item.id))
+      const xs = framed.flatMap((item) => [
+        (item.x ?? 0) - item.width / 2,
+        (item.x ?? 0) + item.width / 2,
+      ])
+      const ys = framed.flatMap((item) => [
+        (item.y ?? 0) - item.height / 2,
+        (item.y ?? 0) + item.height / 2,
+      ])
+      const minX = Math.min(...xs) - 28
+      const maxX = Math.max(...xs) + 28
+      const minY = Math.min(...ys) - 28
+      const maxY = Math.max(...ys) + 28
+      const fitted = Math.min(
+        1,
+        (width - 24) / Math.max(maxX - minX, 1),
+        (height - inset - 24) / Math.max(maxY - minY, 1),
+      )
+      const scale = fitted
+      const focusX = (minX + maxX) / 2
+      const focusY = (minY + maxY) / 2
+      selection.call(
+        zoomBehavior.transform,
+        zoomIdentity
+          .translate(width / 2 - scale * focusX, (height - inset) / 2 - scale * focusY)
+          .scale(scale),
+      )
+    }
+
+    const zoomBy = (factor: number) => {
+      const width = wrap.clientWidth
+      const height = wrap.clientHeight
+      const current = transformRef.current
+      const k = Math.min(2.4, Math.max(0.18, current.k * factor))
       const next = zoomIdentity
-        .translate(
-          width / 2 - scale * (node.x ?? 0),
-          (height - inset) / 2 - scale * (node.y ?? 0),
-        )
-        .scale(scale)
+        .translate(width / 2 - ((width / 2 - current.x) * k) / current.k, height / 2 - ((height / 2 - current.y) * k) / current.k)
+        .scale(k)
       selection.call(zoomBehavior.transform, next)
     }
 
@@ -269,14 +303,6 @@ export function FamilyGraph({
           dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
           transform: transformRef.current,
         }
-        dragNodeRef.current = null
-        return
-      }
-      const node = hitTest(event.clientX, event.clientY)
-      if (node) {
-        dragNodeRef.current = node
-        node.fx = node.x
-        node.fy = node.y
       }
     }
 
@@ -291,50 +317,30 @@ export function FamilyGraph({
         const start = pinchRef.current.transform
         const midX = (pts[0].x + pts[1].x) / 2 - canvas.getBoundingClientRect().left
         const midY = (pts[0].y + pts[1].y) / 2 - canvas.getBoundingClientRect().top
-        const k = Math.min(4, Math.max(0.15, start.k * factor))
-        const next = zoomIdentity
-          .translate(midX - ((midX - start.x) * k) / start.k, midY - ((midY - start.y) * k) / start.k)
-          .scale(k)
-        selection.call(zoomBehavior.transform, next)
+        const k = Math.min(2.4, Math.max(0.18, start.k * factor))
+        selection.call(
+          zoomBehavior.transform,
+          zoomIdentity
+            .translate(midX - ((midX - start.x) * k) / start.k, midY - ((midY - start.y) * k) / start.k)
+            .scale(k),
+        )
         return
       }
       const node = hitTest(event.clientX, event.clientY)
       hoverRef.current = node?.id ?? null
       canvas.style.cursor = node ? 'pointer' : 'grab'
-      if (dragNodeRef.current) {
-        const rect = canvas.getBoundingClientRect()
-        const transform = transformRef.current
-        dragNodeRef.current.fx =
-          (event.clientX - rect.left - transform.x) / transform.k
-        dragNodeRef.current.fy =
-          (event.clientY - rect.top - transform.y) / transform.k
-        dragNodeRef.current.x = dragNodeRef.current.fx
-        dragNodeRef.current.y = dragNodeRef.current.fy
-        simulation?.alpha(0.3).restart()
-        draw()
-      }
+      draw()
     }
 
     const onPointerUp = (event: PointerEvent) => {
+      const start = pointersRef.current.get(event.pointerId)
       pointersRef.current.delete(event.pointerId)
       if (pointersRef.current.size < 2) pinchRef.current = null
-      const dragged = dragNodeRef.current
-      if (dragged) {
-        const moved =
-          Math.hypot(
-            (dragged.fx ?? 0) - (dragged.x ?? 0),
-            (dragged.fy ?? 0) - (dragged.y ?? 0),
-          ) < 1
-        dragged.fx = null
-        dragged.fy = null
-        dragNodeRef.current = null
-        const node = hitTest(event.clientX, event.clientY)
-        if (node && moved) onSelectRef.current(node.id)
-        else if (node && !moved) onSelectRef.current(node.id)
-      } else if (pointersRef.current.size === 0) {
-        const node = hitTest(event.clientX, event.clientY)
-        if (node) onSelectRef.current(node.id)
-      }
+      if (!start) return
+      const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6
+      if (moved || pointersRef.current.size > 0) return
+      const node = hitTest(event.clientX, event.clientY)
+      if (node) onSelectRef.current(node.id)
     }
 
     canvas.addEventListener('pointerdown', onPointerDown)
@@ -347,7 +353,7 @@ export function FamilyGraph({
     resize()
     fit()
 
-    const api = { fit, flyTo, draw }
+    const api = { fit, flyTo, draw, zoomBy }
     ;(wrap as HTMLDivElement & { graphApi?: typeof api }).graphApi = api
 
     return () => {
@@ -363,7 +369,7 @@ export function FamilyGraph({
 
   useEffect(() => {
     const wrap = wrapRef.current as
-      | (HTMLDivElement & { graphApi?: { draw: () => void; flyTo: (id: string) => void } })
+      | (HTMLDivElement & { graphApi?: { draw: () => void } })
       | null
     wrap?.graphApi?.draw()
   }, [selectedId, highlightIds, yearCursor, neighborhood])
@@ -385,103 +391,79 @@ export function FamilyGraph({
     wrap?.graphApi?.flyTo(selectedId)
   }, [bottomInset, selectedId])
 
+  const callApi = (method: 'fit' | 'zoomIn' | 'zoomOut') => {
+    const wrap = wrapRef.current as
+      | (HTMLDivElement & {
+          graphApi?: { fit: () => void; zoomBy: (factor: number) => void }
+        })
+      | null
+    if (method === 'fit') wrap?.graphApi?.fit()
+    if (method === 'zoomIn') wrap?.graphApi?.zoomBy(1.18)
+    if (method === 'zoomOut') wrap?.graphApi?.zoomBy(1 / 1.18)
+  }
+
   return (
     <div ref={wrapRef} className="graph-wrap">
       <canvas ref={canvasRef} className="graph-canvas" />
       <div className="graph-tools">
-        <button
-          type="button"
-          onClick={() => {
-            const wrap = wrapRef.current as
-              | (HTMLDivElement & { graphApi?: { fit: () => void } })
-              | null
-            wrap?.graphApi?.fit()
-          }}
-        >
-          Visa allt
+        <button type="button" aria-label="Zooma in" onClick={() => callApi('zoomIn')}>
+          +
+        </button>
+        <button type="button" aria-label="Zooma ut" onClick={() => callApi('zoomOut')}>
+          −
+        </button>
+        <button type="button" onClick={() => callApi('fit')}>
+          Centrera
         </button>
       </div>
     </div>
   )
 }
 
-function drawTimeBands(
+function drawCenturyGuides(
   ctx: CanvasRenderingContext2D,
   axisLength: number,
   verticalTime: boolean,
-  dark: boolean,
 ) {
   ctx.save()
-  ctx.setLineDash([4, 8])
-  ctx.strokeStyle = dark ? 'rgba(148,163,184,0.1)' : 'rgba(51,65,85,0.1)'
+  ctx.strokeStyle = '#E4DDD0'
   ctx.lineWidth = 1
-  for (const year of GENERATION_YEARS) {
-    if (ERA_MARKS.includes(year)) continue
-    const pos = timeToAxis(year, axisLength)
+  for (const mark of CENTURY_MARKS) {
+    const pos = timeToAxis(mark.year, axisLength)
     ctx.beginPath()
     if (verticalTime) {
-      ctx.moveTo(-700, pos)
-      ctx.lineTo(700, pos)
+      ctx.moveTo(-1400, pos)
+      ctx.lineTo(1400, pos)
     } else {
-      ctx.moveTo(pos, -700)
-      ctx.lineTo(pos, 700)
+      ctx.moveTo(pos, -1400)
+      ctx.lineTo(pos, 1400)
     }
     ctx.stroke()
   }
   ctx.restore()
-
-  for (let i = 0; i < ERA_MARKS.length; i += 1) {
-    const year = ERA_MARKS[i]
-    const pos = timeToAxis(year, axisLength)
-    if (i < ERA_MARKS.length - 1) {
-      const next = timeToAxis(ERA_MARKS[i + 1], axisLength)
-      ctx.fillStyle =
-        i % 2 === 0
-          ? dark
-            ? 'rgba(56,189,248,0.035)'
-            : 'rgba(3,105,161,0.04)'
-          : dark
-            ? 'rgba(148,163,184,0.03)'
-            : 'rgba(15,23,42,0.03)'
-      if (verticalTime) ctx.fillRect(-700, pos, 1400, next - pos)
-      else ctx.fillRect(pos, -700, next - pos, 1400)
-    }
-    ctx.strokeStyle = dark ? 'rgba(148,163,184,0.22)' : 'rgba(51,65,85,0.2)'
-    ctx.lineWidth = 1
-    ctx.beginPath()
-    if (verticalTime) {
-      ctx.moveTo(-700, pos)
-      ctx.lineTo(700, pos)
-    } else {
-      ctx.moveTo(pos, -700)
-      ctx.lineTo(pos, 700)
-    }
-    ctx.stroke()
-  }
 }
 
-function drawEraLabels(
+function drawCenturyLabels(
   ctx: CanvasRenderingContext2D,
   axisLength: number,
   verticalTime: boolean,
   transform: ZoomTransform,
   width: number,
   height: number,
-  dark: boolean,
 ) {
   ctx.save()
-  ctx.font = '12px ui-sans-serif, system-ui'
-  ctx.fillStyle = dark ? 'rgba(226,232,240,0.92)' : 'rgba(15,23,42,0.88)'
-  for (const year of ERA_MARKS) {
-    const pos = timeToAxis(year, axisLength)
+  ctx.font = '12px Inter, ui-sans-serif, system-ui'
+  ctx.fillStyle = '#6E675E'
+  for (const mark of CENTURY_MARKS) {
+    const pos = timeToAxis(mark.year, axisLength)
     if (verticalTime) {
       const y = transform.y + pos * transform.k
-      if (y < -8 || y > height + 8) continue
-      ctx.fillText(String(year), 8, Math.min(height - 6, Math.max(14, y - 4)))
+      if (y < 8 || y > height - 8) continue
+      ctx.fillText(mark.label, 12, y - 6)
     } else {
       const x = transform.x + pos * transform.k
-      if (x < -28 || x > width + 8) continue
-      ctx.fillText(String(year), Math.min(width - 40, Math.max(6, x + 4)), 16)
+      if (x < 4 || x > width - 64) continue
+      ctx.fillText(mark.label, x + 8, 18)
     }
   }
   ctx.restore()
@@ -491,88 +473,102 @@ function drawLink(
   ctx: CanvasRenderingContext2D,
   source: GraphNode,
   target: GraphNode,
-  link: GraphLink,
+  family: boolean,
   dim: boolean,
-  dark: boolean,
 ) {
   const sx = source.x ?? 0
   const sy = source.y ?? 0
   const tx = target.x ?? 0
   const ty = target.y ?? 0
   ctx.save()
-  ctx.globalAlpha = dim ? 0.08 : 0.7
-  ctx.strokeStyle =
-    link.type === 'parent_of'
-      ? dark
-        ? '#94a3b8'
-        : '#475569'
-      : link.type === 'spouse_of'
-        ? '#f472b6'
-        : '#38bdf8'
-  ctx.lineWidth = link.type === 'parent_of' ? 1.6 : 1.3
-  if (link.verificationStatus !== 'verified') ctx.setLineDash([5, 4])
+  ctx.globalAlpha = dim ? 0.18 : 1
+  ctx.strokeStyle = family ? '#2F523E' : '#CFC6B6'
+  ctx.lineWidth = family ? 1.6 : 1
   ctx.beginPath()
   const mx = (sx + tx) / 2
   const my = (sy + ty) / 2
   ctx.moveTo(sx, sy)
-  ctx.quadraticCurveTo(mx + (ty - sy) * 0.08, my - (tx - sx) * 0.08, tx, ty)
+  ctx.quadraticCurveTo(mx, my, tx, ty)
   ctx.stroke()
-
-  if (link.type === 'parent_of') {
-    const angle = Math.atan2(ty - sy, tx - sx)
-    ctx.fillStyle = ctx.strokeStyle
-    ctx.beginPath()
-    ctx.moveTo(tx, ty)
-    ctx.lineTo(tx - 8 * Math.cos(angle - 0.4), ty - 8 * Math.sin(angle - 0.4))
-    ctx.lineTo(tx - 8 * Math.cos(angle + 0.4), ty - 8 * Math.sin(angle + 0.4))
-    ctx.closePath()
-    ctx.fill()
-  }
-
-  if (!dim) {
-    ctx.fillStyle = dark ? 'rgba(226,232,240,0.7)' : 'rgba(15,23,42,0.7)'
-    ctx.font = '10px ui-sans-serif, system-ui'
-    ctx.fillText(RELATIONSHIP_LABELS[link.type], mx + 4, my - 4)
-  }
   ctx.restore()
 }
 
-function drawNode(
+function drawCard(
   ctx: CanvasRenderingContext2D,
   node: GraphNode,
   selected: boolean,
   hover: boolean,
   dim: boolean,
-  dark: boolean,
 ) {
-  const x = node.x ?? 0
-  const y = node.y ?? 0
-  const color = BRANCH_COLORS[node.person.branch]
+  const x = (node.x ?? 0) - node.width / 2
+  const y = (node.y ?? 0) - node.height / 2
   ctx.save()
-  ctx.globalAlpha = dim ? 0.16 : 1
-  if (selected || hover) {
-    ctx.beginPath()
-    ctx.fillStyle = `${color}55`
-    ctx.arc(x, y, node.radius + 10, 0, Math.PI * 2)
-    ctx.fill()
-  }
-  ctx.beginPath()
-  ctx.fillStyle = color
-  ctx.arc(x, y, node.radius, 0, Math.PI * 2)
+  ctx.globalAlpha = dim ? 0.28 : 1
+  roundRect(ctx, x, y, node.width, node.height, 10)
+  ctx.fillStyle = '#FFFFFF'
   ctx.fill()
-  ctx.lineWidth = selected ? 3 : 2
-  ctx.strokeStyle = dark ? '#f8fafc' : '#0f172a'
-  if (node.person.verificationStatus !== 'verified') ctx.setLineDash([4, 3])
+  ctx.lineWidth = selected ? 1.6 : 1
+  ctx.strokeStyle = selected ? '#2F523E' : hover ? '#C9BBA6' : '#E4DDD0'
   ctx.stroke()
-  ctx.setLineDash([])
-  ctx.fillStyle = dark ? '#e2e8f0' : '#0f172a'
-  ctx.font = `${selected ? 13 : 12}px ui-sans-serif, system-ui`
-  ctx.textAlign = 'center'
-  ctx.fillText(node.person.firstName, x, y + node.radius + 14)
-  ctx.fillStyle = dark ? 'rgba(226,232,240,0.65)' : 'rgba(15,23,42,0.6)'
-  ctx.font = '11px ui-sans-serif, system-ui'
-  if (node.person.birthYear) {
-    ctx.fillText(String(node.person.birthYear), x, y + 4)
+
+  ctx.fillStyle = BRANCH_COLORS[node.person.branch]
+  ctx.fillRect(x, y + 8, 3, node.height - 16)
+
+  ctx.fillStyle = '#1E1C19'
+  ctx.font = '600 13px Newsreader, Georgia, serif'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  const lines = wrapName(ctx, node.person.displayName, node.width - 26)
+  ctx.fillText(lines[0], x + 14, y + 22)
+  if (lines[1]) ctx.fillText(lines[1], x + 14, y + 38)
+
+  const years = lifespanShort(node.person)
+  if (years) {
+    ctx.fillStyle = '#6E675E'
+    ctx.font = '12px Inter, ui-sans-serif, system-ui'
+    ctx.fillText(years, x + 14, y + (lines[1] ? 58 : 46))
   }
   ctx.restore()
+}
+
+function wrapName(ctx: CanvasRenderingContext2D, text: string, maxWidth: number) {
+  if (ctx.measureText(text).width <= maxWidth) return [text]
+  const words = text.split(' ')
+  let first = ''
+  let index = 0
+  while (index < words.length) {
+    const next = first ? `${first} ${words[index]}` : words[index]
+    if (ctx.measureText(next).width > maxWidth) break
+    first = next
+    index += 1
+  }
+  if (!first) return [fitText(ctx, text, maxWidth)]
+  const rest = words.slice(index).join(' ')
+  return [first, fitText(ctx, rest, maxWidth)]
+}
+
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number) {
+  if (ctx.measureText(text).width <= maxWidth) return text
+  let next = text
+  while (next.length > 1 && ctx.measureText(`${next}…`).width > maxWidth) {
+    next = next.slice(0, -1)
+  }
+  return `${next}…`
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+) {
+  ctx.beginPath()
+  ctx.moveTo(x + radius, y)
+  ctx.arcTo(x + width, y, x + width, y + height, radius)
+  ctx.arcTo(x + width, y + height, x, y + height, radius)
+  ctx.arcTo(x, y + height, x, y, radius)
+  ctx.arcTo(x, y, x + width, y, radius)
+  ctx.closePath()
 }

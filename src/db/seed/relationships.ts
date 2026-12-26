@@ -50,9 +50,6 @@ const siblings = (slugs: string[]): SeedRelationship[] => {
 }
 
 export const seedRelationships: SeedRelationship[] = [
-  spouse('glenn-tomas-svanberg', 'weronika-monika-dobrzycka'),
-  parent('glenn-tomas-svanberg', 'leia-svanberg'),
-  parent('weronika-monika-dobrzycka', 'leia-svanberg'),
   parent('tomas-stefan-svanberg', 'glenn-tomas-svanberg'),
   parent('gunilla-agnes-linnea-svanberg', 'glenn-tomas-svanberg'),
   spouse('tomas-stefan-svanberg', 'gunilla-agnes-linnea-svanberg'),

@@ -1,5 +1,5 @@
 import { config } from 'dotenv'
-import { eq } from 'drizzle-orm'
+import { eq, like, or } from 'drizzle-orm'
 
 import { db, pool } from './index.ts'
 import { events, people, personSources, relationships, sources } from './schema.ts'
@@ -10,7 +10,26 @@ import { seedSources } from './seed/sources.ts'
 
 config({ path: ['.env.local', '.env'] })
 
+async function removeRetiredPeople() {
+  const retired = await db
+    .select({ id: people.id, slug: people.slug })
+    .from(people)
+    .where(or(like(people.slug, 'weronika%'), like(people.slug, 'leia%')))
+
+  for (const person of retired) {
+    await db.delete(people).where(eq(people.id, person.id))
+  }
+
+  if (retired.length > 0) {
+    console.log(
+      `Tog bort ${retired.length} tidigare personer: ${retired.map((person) => person.slug).join(', ')}`,
+    )
+  }
+}
+
 async function seed() {
+  await removeRetiredPeople()
+
   const sourceIds = new Map<string, string>()
   for (const source of seedSources) {
     const existing = await db.query.sources.findFirst({
