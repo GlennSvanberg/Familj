@@ -56,21 +56,20 @@ export type TreeLayout = {
 export type TreeLayoutOptions = {
   people: PersonRecord[]
   relationships: RelationshipRecord[]
-  verticalTime: boolean
+  compact: boolean
   focusId: string
   scope: 'pedigree' | 'all'
   showSiblings: boolean
   expandedFamilyKeys: string[]
 }
 
-const GEN_GAP_X = 118
-const GEN_GAP_Y = 96
+const GEN_GAP_Y = 108
 const CARD_GAP = 18
-const DESKTOP_CARD_GAP = 52
-const MARGIN = 80
+const DESKTOP_CARD_GAP = 28
+const TOP_MARGIN = 96
 
-export function cardSize(verticalTime: boolean) {
-  return verticalTime
+export function cardSize(compact: boolean) {
+  return compact
     ? { width: MOBILE_CARD_WIDTH, height: MOBILE_CARD_HEIGHT }
     : { width: CARD_WIDTH, height: CARD_HEIGHT }
 }
@@ -82,7 +81,7 @@ export function buildTreeLayout(options: TreeLayoutOptions): TreeLayout {
     : (options.people.find((person) => person.slug === 'glenn-tomas-svanberg')?.id ??
       options.people[0]?.id ??
       '')
-  const size = cardSize(options.verticalTime)
+  const size = cardSize(options.compact)
   const visible =
     options.scope === 'all'
       ? new Set(options.people.map((person) => person.id))
@@ -95,22 +94,21 @@ export function buildTreeLayout(options: TreeLayoutOptions): TreeLayout {
 
   const along = new Map<string, number>()
   if (options.scope === 'all') {
-    placeAllGenerations(visible, index, along, size, options.verticalTime)
+    placeAllGenerations(visible, index, along, size, options.compact)
   } else {
-    placePedigree(focusId, index, along, size, options.verticalTime)
-    placeExpandedSiblings(focusId, visible, index, along, size, options.verticalTime)
-    separateGenerations(visible, index, along, size, options.verticalTime)
+    placePedigree(focusId, index, along, size, options.compact)
+    placeExpandedSiblings(focusId, visible, index, along, size, options.compact)
+    separateGenerations(visible, index, along, size, options.compact)
   }
 
   const maxGeneration = Math.max(1, ...options.people.map((person) => person.generation))
-  const bands = generationBands(options.people, maxGeneration, size, options.verticalTime)
+  const bands = generationBands(options.people, maxGeneration, size)
   const nodes: GraphNode[] = []
 
   for (const id of visible) {
     const person = index.byId.get(id)
     if (!person) continue
     const pos = along.get(id) ?? 0
-    const time = timeForGeneration(person.generation, maxGeneration, size, options.verticalTime)
     nodes.push({
       id,
       kind: 'person',
@@ -118,14 +116,14 @@ export function buildTreeLayout(options: TreeLayoutOptions): TreeLayout {
       radius: Math.hypot(size.width, size.height) / 2,
       width: size.width,
       height: size.height,
-      x: options.verticalTime ? pos : time,
-      y: options.verticalTime ? time : pos,
+      x: pos,
+      y: timeForGeneration(person.generation, maxGeneration, size),
       generation: person.generation,
     })
   }
 
   if (options.scope === 'pedigree') {
-    recenterGenerations(nodes, ancestorIds(focusId, index), options.verticalTime)
+    recenterGenerations(nodes, ancestorIds(focusId, index))
   }
 
   if (options.scope === 'pedigree' && !options.showSiblings) {
@@ -168,7 +166,6 @@ function generationBands(
   people: PersonRecord[],
   maxGeneration: number,
   size: { width: number; height: number },
-  verticalTime: boolean,
 ): GenerationBand[] {
   const bands: GenerationBand[] = []
   for (let generation = maxGeneration; generation >= 1; generation -= 1) {
@@ -178,7 +175,7 @@ function generationBands(
     const mid = years[Math.floor(years.length / 2)] ?? 0
     bands.push({
       generation,
-      pos: timeForGeneration(generation, maxGeneration, size, verticalTime),
+      pos: timeForGeneration(generation, maxGeneration, size),
       label: mid ? `Gen ${generation} · ${mid}` : `Gen ${generation}`,
     })
   }
@@ -189,11 +186,14 @@ function timeForGeneration(
   generation: number,
   maxGeneration: number,
   size: { width: number; height: number },
-  verticalTime: boolean,
 ) {
-  const step = verticalTime ? size.height + GEN_GAP_Y : size.width + GEN_GAP_X
+  const step = size.height + GEN_GAP_Y
   const indexFromOld = maxGeneration - generation
-  return MARGIN + indexFromOld * step
+  return TOP_MARGIN + indexFromOld * step
+}
+
+function rowGap(compact: boolean) {
+  return compact ? CARD_GAP : DESKTOP_CARD_GAP
 }
 
 function placePedigree(
@@ -201,10 +201,10 @@ function placePedigree(
   index: FamilyIndex,
   along: Map<string, number>,
   size: { width: number; height: number },
-  verticalTime: boolean,
+  compact: boolean,
 ) {
-  const span = verticalTime ? size.width : size.height
-  const gap = verticalTime ? CARD_GAP : DESKTOP_CARD_GAP
+  const span = size.width
+  const gap = rowGap(compact)
   const pedigree = ancestorIds(focusId, index)
   along.set(focusId, 0)
 
@@ -246,9 +246,10 @@ function placeExpandedSiblings(
   index: FamilyIndex,
   along: Map<string, number>,
   size: { width: number; height: number },
-  verticalTime: boolean,
+  compact: boolean,
 ) {
-  const span = verticalTime ? size.width : size.height
+  const span = size.width
+  const gap = rowGap(compact)
   const pedigree = ancestorIds(focusId, index)
 
   for (const id of pedigree) {
@@ -260,15 +261,12 @@ function placeExpandedSiblings(
     extras.forEach((siblingId, offset) => {
       const direction = offset % 2 === 0 ? 1 : -1
       const step = Math.floor(offset / 2) + 1
-      along.set(siblingId, host + direction * step * (span + (verticalTime ? CARD_GAP : DESKTOP_CARD_GAP)))
+      along.set(siblingId, host + direction * step * (span + gap))
       const spouses = (index.spouses.get(siblingId) ?? []).filter(
         (spouseId) => visible.has(spouseId) && !along.has(spouseId),
       )
       spouses.forEach((spouseId, spouseOffset) => {
-        along.set(
-          spouseId,
-          (along.get(siblingId) ?? host) + (spouseOffset + 1) * (span + (verticalTime ? CARD_GAP : DESKTOP_CARD_GAP)),
-        )
+        along.set(spouseId, (along.get(siblingId) ?? host) + (spouseOffset + 1) * (span + gap))
       })
     })
   }
@@ -279,9 +277,10 @@ function placeAllGenerations(
   index: FamilyIndex,
   along: Map<string, number>,
   size: { width: number; height: number },
-  verticalTime: boolean,
+  compact: boolean,
 ) {
-  const span = verticalTime ? size.width : size.height
+  const span = size.width
+  const gap = rowGap(compact)
   const people = [...visible]
     .map((id) => index.byId.get(id))
     .filter((person): person is PersonRecord => Boolean(person))
@@ -316,7 +315,7 @@ function placeAllGenerations(
         if (placed.has(person.id)) continue
         along.set(person.id, cursor + span / 2)
         placed.add(person.id)
-        cursor += span + CARD_GAP
+        cursor += span + gap
         for (const spouseId of index.spouses.get(person.id) ?? []) {
           const spouse = index.byId.get(spouseId)
           if (!spouse || spouse.generation !== generation || !visible.has(spouseId) || placed.has(spouseId)) {
@@ -324,11 +323,17 @@ function placeAllGenerations(
           }
           along.set(spouseId, cursor + span / 2)
           placed.add(spouseId)
-          cursor += span + CARD_GAP
+          cursor += span + gap
         }
       }
-      cursor += CARD_GAP
+      cursor += gap
     }
+
+    const ids = members.map((person) => person.id)
+    if (ids.length === 0) continue
+    const mid =
+      ids.reduce((sum, id) => sum + (along.get(id) ?? 0), 0) / ids.length
+    for (const id of ids) along.set(id, (along.get(id) ?? 0) - mid)
   }
 }
 
@@ -337,10 +342,10 @@ function separateGenerations(
   index: FamilyIndex,
   along: Map<string, number>,
   size: { width: number; height: number },
-  verticalTime: boolean,
+  compact: boolean,
 ) {
-  const span = verticalTime ? size.width : size.height
-  const gap = verticalTime ? CARD_GAP : DESKTOP_CARD_GAP
+  const span = size.width
+  const gap = rowGap(compact)
   const byGeneration = new Map<number, string[]>()
   for (const id of visible) {
     const generation = index.byId.get(id)?.generation
@@ -380,11 +385,7 @@ function buildLinks(visible: Set<string>, relationships: RelationshipRecord[]): 
   return links
 }
 
-function recenterGenerations(
-  nodes: GraphNode[],
-  lineage: Set<string>,
-  verticalTime: boolean,
-) {
+function recenterGenerations(nodes: GraphNode[], lineage: Set<string>) {
   const byGeneration = new Map<number, GraphNode[]>()
   for (const node of nodes) {
     if (node.kind !== 'person') continue
@@ -393,12 +394,8 @@ function recenterGenerations(
   for (const group of byGeneration.values()) {
     const spine = group.filter((node) => lineage.has(node.id))
     const sample = spine.length > 0 ? spine : group
-    const mid =
-      sample.reduce((sum, node) => sum + (verticalTime ? node.x : node.y), 0) / sample.length
-    for (const node of group) {
-      if (verticalTime) node.x -= mid
-      else node.y -= mid
-    }
+    const mid = sample.reduce((sum, node) => sum + node.x, 0) / sample.length
+    for (const node of group) node.x -= mid
   }
 }
 

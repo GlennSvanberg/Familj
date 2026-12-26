@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { useServerFn } from '@tanstack/react-start'
 
@@ -133,6 +133,11 @@ export function Explorer({ payload }: { payload: TreePayload }) {
     setSheetExpanded(false)
   }
 
+  const clearCameraTargets = useCallback(() => {
+    setFlyToId(null)
+    setFlyToGeneration(null)
+  }, [])
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -223,6 +228,8 @@ export function Explorer({ payload }: { payload: TreePayload }) {
                   className={graphScope === 'pedigree' ? 'active' : ''}
                   onClick={() => {
                     setScope('pedigree')
+                    setFlyToId(null)
+                    setFlyToGeneration(null)
                     setRecenterToken((value) => value + 1)
                   }}
                 >
@@ -231,7 +238,12 @@ export function Explorer({ payload }: { payload: TreePayload }) {
                 <button
                   type="button"
                   className={graphScope === 'all' ? 'active' : ''}
-                  onClick={() => setScope('all')}
+                  onClick={() => {
+                    setScope('all')
+                    setFlyToId(null)
+                    setFlyToGeneration(null)
+                    setRecenterToken((value) => value + 1)
+                  }}
                 >
                   Hela släkten
                 </button>
@@ -239,7 +251,12 @@ export function Explorer({ payload }: { payload: TreePayload }) {
               <button
                 type="button"
                 className={`chip ${showSiblings ? 'active' : ''}`}
-                onClick={() => setShowSiblings((value) => !value)}
+                onClick={() => {
+                  setShowSiblings((value) => !value)
+                  setFlyToId(null)
+                  setFlyToGeneration(null)
+                  setRecenterToken((value) => value + 1)
+                }}
               >
                 Syskon
               </button>
@@ -255,7 +272,10 @@ export function Explorer({ payload }: { payload: TreePayload }) {
                   <button
                     key={generation}
                     type="button"
-                    onClick={() => setFlyToGeneration(generation)}
+                    onClick={() => {
+                      setFlyToId(null)
+                      setFlyToGeneration(generation)
+                    }}
                   >
                     {generation}
                   </button>
@@ -288,6 +308,7 @@ export function Explorer({ payload }: { payload: TreePayload }) {
               onExpandFamily={(key) => {
                 setExpandedFamilyKeys((keys) => (keys.includes(key) ? keys : [...keys, key]))
               }}
+              onCameraSettled={clearCameraTargets}
             />
           </>
         ) : (

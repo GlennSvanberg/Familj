@@ -1,6 +1,6 @@
 import { select } from 'd3-selection'
 import { zoom, zoomIdentity, type ZoomTransform } from 'd3-zoom'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { isAliveInYear, lifespanShort } from '../lib/family.ts'
 import { ancestorIds, buildFamilyIndex, closeKinIds } from '../lib/kinship.ts'
@@ -28,6 +28,7 @@ type Props = {
   bottomInset?: number
   onSelect: (id: string) => void
   onExpandFamily: (familyKey: string) => void
+  onCameraSettled?: () => void
 }
 
 export function FamilyGraph({
@@ -46,6 +47,7 @@ export function FamilyGraph({
   bottomInset = 0,
   onSelect,
   onExpandFamily,
+  onCameraSettled,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -64,6 +66,20 @@ export function FamilyGraph({
   flyToIdRef.current = flyToId
   flyToGenerationRef.current = flyToGeneration
 
+  const [compact, setCompact] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 768,
+  )
+
+  useEffect(() => {
+    const wrap = wrapRef.current
+    if (!wrap) return
+    const sync = () => setCompact(wrap.clientWidth < 768)
+    sync()
+    const observer = new ResizeObserver(sync)
+    observer.observe(wrap)
+    return () => observer.disconnect()
+  }, [])
+
   const index = useMemo(
     () => buildFamilyIndex(people, relationships),
     [people, relationships],
@@ -76,6 +92,7 @@ export function FamilyGraph({
 
   const onSelectRef = useRef(onSelect)
   const onExpandRef = useRef(onExpandFamily)
+  const onCameraSettledRef = useRef(onCameraSettled)
   const selectedIdRef = useRef(selectedId)
   const bottomInsetRef = useRef(bottomInset)
   const yearCursorRef = useRef(yearCursor)
@@ -83,6 +100,7 @@ export function FamilyGraph({
   const neighborhoodRef = useRef(neighborhood)
   onSelectRef.current = onSelect
   onExpandRef.current = onExpandFamily
+  onCameraSettledRef.current = onCameraSettled
   selectedIdRef.current = selectedId
   bottomInsetRef.current = bottomInset
   yearCursorRef.current = yearCursor
@@ -94,11 +112,10 @@ export function FamilyGraph({
     const wrap = wrapRef.current
     if (!canvas || !wrap) return
 
-    const verticalTime = wrap.clientWidth < 768
     const layout = buildTreeLayout({
       people,
       relationships,
-      verticalTime,
+      compact,
       focusId,
       scope,
       showSiblings,
@@ -136,7 +153,7 @@ export function FamilyGraph({
       ctx.save()
       ctx.translate(transform.x, transform.y)
       ctx.scale(transform.k, transform.k)
-      drawGenerationGuides(ctx, bandsRef.current, verticalTime, nodesRef.current)
+      drawGenerationGuides(ctx, bandsRef.current, nodesRef.current)
 
       const lookup = nodeById()
       const activeNeighborhood = neighborhoodRef.current
@@ -160,7 +177,7 @@ export function FamilyGraph({
             !(activeNeighborhood.has(source.id) && activeNeighborhood.has(target.id))) ||
           (activeHighlights != null &&
             !(activeHighlights.has(source.id) && activeHighlights.has(target.id)))
-        drawLink(ctx, source, target, link.type, family, Boolean(dim), verticalTime)
+        drawLink(ctx, source, target, link.type, family, Boolean(dim))
       }
 
       for (const node of nodesRef.current) {
@@ -179,7 +196,7 @@ export function FamilyGraph({
       }
 
       ctx.restore()
-      drawGenerationLabels(ctx, bandsRef.current, verticalTime, transform, width, height)
+      drawGenerationLabels(ctx, bandsRef.current, transform, height)
     }
 
     const hitTest = (clientX: number, clientY: number) => {
@@ -199,7 +216,7 @@ export function FamilyGraph({
     }
 
     const zoomBehavior = zoom<HTMLCanvasElement, unknown>()
-      .scaleExtent([0.28, 2.4])
+      .scaleExtent([0.18, 2.4])
       .filter((event) => {
         if (event.type === 'wheel') return true
         return !event.ctrlKey || event.type === 'wheel'
@@ -213,7 +230,45 @@ export function FamilyGraph({
     selection.call(zoomBehavior)
     selection.on('dblclick.zoom', null)
 
-    const frameNodes = (ids: string[], padding: number, maxScale: number) => {
+    const viewMetrics = () => {
+      const width = wrap.clientWidth
+      const height = wrap.clientHeight
+      const inset = Math.max(bottomInsetRef.current, compact ? 72 : 88)
+      const topPad = 28
+      return { width, height, inset, topPad }
+    }
+
+    const applyTransform = (tx: number, ty: number, scale: number) => {
+      selection.call(zoomBehavior.transform, zoomIdentity.translate(tx, ty).scale(scale))
+    }
+
+    const avoidClippedCards = (keepGeneration?: number) => {
+      const { height, inset, topPad } = viewMetrics()
+      const transform = transformRef.current
+      let shift = 0
+      for (const node of nodesRef.current) {
+        const top = transform.y + (node.y - node.height / 2) * transform.k
+        const bottom = transform.y + (node.y + node.height / 2) * transform.k
+        if (bottom <= 0 || top >= height - inset) continue
+        if (top < topPad && bottom > 0) {
+          if (keepGeneration != null && node.generation === keepGeneration) {
+            shift = Math.max(shift, topPad - top)
+          } else {
+            shift = Math.min(shift, -bottom - 10)
+          }
+        }
+      }
+      if (Math.abs(shift) > 0.5) {
+        applyTransform(transform.x, transform.y + shift, transform.k)
+      }
+    }
+
+    const frameNodes = (
+      ids: string[],
+      padding: number,
+      maxScale: number,
+      anchor: 'center' | 'lower' = 'center',
+    ) => {
       const framed = nodesRef.current.filter((node) => ids.includes(node.id) && node.kind === 'person')
       const nodes =
         framed.length > 0
@@ -225,30 +280,43 @@ export function FamilyGraph({
       const minX = Math.min(...xs) - padding
       const maxX = Math.max(...xs) + padding
       const minY = Math.min(...ys) - padding - 36
-      const maxY = Math.max(...ys) + padding
-      const width = wrap.clientWidth
-      const height = wrap.clientHeight
-      const inset = Math.max(bottomInsetRef.current, 88)
+      const maxY = Math.max(...ys) + padding + 20
+      const { width, height, inset, topPad } = viewMetrics()
       const scale = Math.min(
         maxScale,
-        (width - 20) / Math.max(maxX - minX, 1),
-        (height - inset - 20) / Math.max(maxY - minY, 1),
+        (width - 28) / Math.max(maxX - minX, 1),
+        (height - inset - topPad - 16) / Math.max(maxY - minY, 1),
       )
       const tx = width / 2 - scale * ((minX + maxX) / 2)
-      const ty = (height - inset) / 2 - scale * ((minY + maxY) / 2)
-      selection.call(zoomBehavior.transform, zoomIdentity.translate(tx, ty).scale(scale))
+      let ty = (height - inset) / 2 - scale * ((minY + maxY) / 2)
+      if (anchor === 'lower') {
+        const focus =
+          nodes.find((node) => node.id === focusId) ??
+          nodes.slice().sort((a, b) => b.y - a.y)[0]
+        const desired = height - inset - 28 - scale * (focus.height / 2)
+        const shifted = desired - scale * focus.y
+        const topAfter = shifted + scale * minY
+        ty = topAfter < topPad ? topPad - scale * minY : shifted
+      }
+      applyTransform(tx, ty, scale)
+      avoidClippedCards(anchor === 'lower' ? undefined : nodes[0]?.generation)
     }
 
     const fitStart = () => {
-      const width = wrap.clientWidth
-      const maxGeneration = width < 768 ? 2 : 3
-      const nearby = nodesRef.current
-        .filter((node) => node.kind === 'person' && node.generation <= maxGeneration)
+      const maxGeneration = compact || scope === 'all' ? 2 : 3
+      const nearby = startIdsRef.current.filter((id) => {
+        const node = nodesRef.current.find((item) => item.id === id && item.kind === 'person')
+        return Boolean(node && node.generation <= maxGeneration)
+      })
+      const fallback = nodesRef.current
+        .filter(
+          (node) =>
+            node.kind === 'person' &&
+            node.generation <= maxGeneration &&
+            (node.id === focusId || node.generation === 2),
+        )
         .map((node) => node.id)
-      const fallback = startIdsRef.current.filter((id) =>
-        nodesRef.current.some((node) => node.id === id),
-      )
-      frameNodes(nearby.length > 0 ? nearby : fallback, width < 768 ? 28 : 48, 1)
+      frameNodes(nearby.length > 0 ? nearby : fallback, compact ? 24 : 48, 1, 'lower')
     }
 
     const flyTo = (id: string) => {
@@ -271,20 +339,25 @@ export function FamilyGraph({
       const pool = spine.length > 0 ? spine : nodes
       const focus =
         pool.find((node) => node.id === focusId) ??
-        pool.slice().sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))[0]
-      const reach = wrap.clientWidth < 768 ? 220 : 360
-      const nearby = pool
-        .filter((node) => Math.hypot(node.x - focus.x, node.y - focus.y) <= reach)
-        .map((node) => node.id)
-      frameNodes(nearby.length > 0 ? nearby : [focus.id], 36, 1)
-      if (transformRef.current.k < 0.72) frameNodes([focus.id], 48, 1)
+        pool.slice().sort((a, b) => Math.abs(a.x) - Math.abs(b.x))[0]
+      const { width, height, inset, topPad } = viewMetrics()
+      const scale = 1
+      const bandY = focus.y
+      const targetScreenY = Math.min(
+        height - inset - 80,
+        Math.max(topPad + 90, (height - inset) * 0.38),
+      )
+      const tx = width / 2 - scale * focus.x
+      const ty = targetScreenY - scale * bandY
+      applyTransform(tx, ty, scale)
+      avoidClippedCards(generation)
     }
 
     const zoomBy = (factor: number) => {
       const width = wrap.clientWidth
       const height = wrap.clientHeight
       const current = transformRef.current
-      const k = Math.min(2.4, Math.max(0.28, current.k * factor))
+      const k = Math.min(2.4, Math.max(0.18, current.k * factor))
       const next = zoomIdentity
         .translate(width / 2 - ((width / 2 - current.x) * k) / current.k, height / 2 - ((height / 2 - current.y) * k) / current.k)
         .scale(k)
@@ -314,7 +387,7 @@ export function FamilyGraph({
         const start = pinchRef.current.transform
         const midX = (pts[0].x + pts[1].x) / 2 - canvas.getBoundingClientRect().left
         const midY = (pts[0].y + pts[1].y) / 2 - canvas.getBoundingClientRect().top
-        const k = Math.min(2.4, Math.max(0.28, start.k * factor))
+        const k = Math.min(2.4, Math.max(0.18, start.k * factor))
         selection.call(
           zoomBehavior.transform,
           zoomIdentity
@@ -355,7 +428,7 @@ export function FamilyGraph({
     window.addEventListener('resize', resize)
 
     resize()
-    const cameraKey = `${focusId}|${scope}|${showSiblings ? '1' : '0'}`
+    const cameraKey = `${focusId}|${scope}|${showSiblings ? '1' : '0'}|${compact ? 'c' : 'd'}`
     if (flyToGenerationRef.current != null) {
       flyToBand(flyToGenerationRef.current)
     } else if (flyToIdRef.current) {
@@ -367,6 +440,9 @@ export function FamilyGraph({
     }
     fittedRef.current = true
     cameraKeyRef.current = cameraKey
+    flyToIdRef.current = null
+    flyToGenerationRef.current = null
+    onCameraSettledRef.current?.()
 
     const api = { fit: fitStart, flyTo, flyToBand, draw, zoomBy }
     ;(wrap as HTMLDivElement & { graphApi?: typeof api }).graphApi = api
@@ -379,7 +455,7 @@ export function FamilyGraph({
       canvas.removeEventListener('pointercancel', onPointerUp)
       window.removeEventListener('resize', resize)
     }
-  }, [people, relationships, focusId, scope, showSiblings, expandedFamilyKeys, index])
+  }, [people, relationships, focusId, scope, showSiblings, expandedFamilyKeys, index, compact])
 
   useEffect(() => {
     const wrap = wrapRef.current as
@@ -394,7 +470,8 @@ export function FamilyGraph({
       | (HTMLDivElement & { graphApi?: { flyTo: (id: string) => void } })
       | null
     wrap?.graphApi?.flyTo(flyToId)
-  }, [flyToId])
+    onCameraSettled?.()
+  }, [flyToId, onCameraSettled])
 
   useEffect(() => {
     if (flyToGeneration == null) return
@@ -402,14 +479,16 @@ export function FamilyGraph({
       | (HTMLDivElement & { graphApi?: { flyToBand: (generation: number) => void } })
       | null
     wrap?.graphApi?.flyToBand(flyToGeneration)
-  }, [flyToGeneration])
+    onCameraSettled?.()
+  }, [flyToGeneration, onCameraSettled])
 
   useEffect(() => {
     const wrap = wrapRef.current as
       | (HTMLDivElement & { graphApi?: { fit: () => void } })
       | null
     wrap?.graphApi?.fit()
-  }, [recenterToken])
+    onCameraSettled?.()
+  }, [recenterToken, onCameraSettled])
 
   useEffect(() => {
     if (!selectedId || bottomInset <= 0) return
@@ -455,28 +534,19 @@ export function FamilyGraph({
 function drawGenerationGuides(
   ctx: CanvasRenderingContext2D,
   bands: GenerationBand[],
-  verticalTime: boolean,
   nodes: GraphNode[],
 ) {
   if (nodes.length === 0) return
   const xs = nodes.map((node) => node.x)
-  const ys = nodes.map((node) => node.y)
-  const minX = Math.min(...xs) - 220
-  const maxX = Math.max(...xs) + 220
-  const minY = Math.min(...ys) - 220
-  const maxY = Math.max(...ys) + 220
+  const minX = Math.min(...xs) - 280
+  const maxX = Math.max(...xs) + 280
   ctx.save()
   ctx.strokeStyle = '#E4DDD0'
   ctx.lineWidth = 1
   for (const band of bands) {
     ctx.beginPath()
-    if (verticalTime) {
-      ctx.moveTo(minX, band.pos)
-      ctx.lineTo(maxX, band.pos)
-    } else {
-      ctx.moveTo(band.pos, minY)
-      ctx.lineTo(band.pos, maxY)
-    }
+    ctx.moveTo(minX, band.pos)
+    ctx.lineTo(maxX, band.pos)
     ctx.stroke()
   }
   ctx.restore()
@@ -485,9 +555,7 @@ function drawGenerationGuides(
 function drawGenerationLabels(
   ctx: CanvasRenderingContext2D,
   bands: GenerationBand[],
-  verticalTime: boolean,
   transform: ZoomTransform,
-  width: number,
   height: number,
 ) {
   ctx.save()
@@ -497,21 +565,12 @@ function drawGenerationLabels(
   for (const band of bands) {
     const text = band.label
     const textWidth = ctx.measureText(text).width
-    if (verticalTime) {
-      const y = transform.y + (band.pos - 52) * transform.k
-      if (y < 14 || y > height - 14) continue
-      ctx.fillStyle = 'rgba(250, 248, 244, 0.94)'
-      ctx.fillRect(8, y - 12, textWidth + 10, 16)
-      ctx.fillStyle = '#6E675E'
-      ctx.fillText(text, 12, y)
-    } else {
-      const x = transform.x + band.pos * transform.k
-      if (x < 8 || x > width - 24) continue
-      ctx.fillStyle = 'rgba(250, 248, 244, 0.94)'
-      ctx.fillRect(x - textWidth / 2 - 5, 8, textWidth + 10, 16)
-      ctx.fillStyle = '#6E675E'
-      ctx.fillText(text, x - textWidth / 2, 20)
-    }
+    const y = transform.y + (band.pos - 52) * transform.k
+    if (y < 16 || y > height - 16) continue
+    ctx.fillStyle = 'rgba(250, 248, 244, 0.94)'
+    ctx.fillRect(8, y - 12, textWidth + 10, 16)
+    ctx.fillStyle = '#6E675E'
+    ctx.fillText(text, 12, y)
   }
   ctx.restore()
 }
@@ -523,7 +582,6 @@ function drawLink(
   type: GraphLink['type'],
   family: boolean,
   dim: boolean,
-  verticalTime: boolean,
 ) {
   ctx.save()
   ctx.globalAlpha = dim ? 0.16 : 1
@@ -531,18 +589,11 @@ function drawLink(
   ctx.lineWidth = family ? 1.7 : 1.15
   ctx.beginPath()
   if (type === 'spouse_of') {
-    if (verticalTime) {
-      const left = source.x < target.x ? source : target
-      const right = source.x < target.x ? target : source
-      ctx.moveTo(left.x + left.width / 2, left.y)
-      ctx.lineTo(right.x - right.width / 2, right.y)
-    } else {
-      const top = source.y < target.y ? source : target
-      const bottom = source.y < target.y ? target : source
-      ctx.moveTo(top.x, top.y + top.height / 2)
-      ctx.lineTo(bottom.x, bottom.y - bottom.height / 2)
-    }
-  } else if (verticalTime) {
+    const left = source.x < target.x ? source : target
+    const right = source.x < target.x ? target : source
+    ctx.moveTo(left.x + left.width / 2, left.y)
+    ctx.lineTo(right.x - right.width / 2, right.y)
+  } else {
     const parent = source.y < target.y ? source : target
     const child = source.y < target.y ? target : source
     const startY = parent.y + parent.height / 2
@@ -552,16 +603,6 @@ function drawLink(
     ctx.lineTo(parent.x, midY)
     ctx.lineTo(child.x, midY)
     ctx.lineTo(child.x, endY)
-  } else {
-    const parent = source.x < target.x ? source : target
-    const child = source.x < target.x ? target : source
-    const startX = parent.x + parent.width / 2
-    const endX = child.x - child.width / 2
-    const midX = (startX + endX) / 2
-    ctx.moveTo(startX, parent.y)
-    ctx.lineTo(midX, parent.y)
-    ctx.lineTo(midX, child.y)
-    ctx.lineTo(endX, child.y)
   }
   ctx.stroke()
   ctx.restore()

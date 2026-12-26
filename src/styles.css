@@ -206,12 +206,15 @@ button {
   background: rgba(255, 255, 255, 0.92);
   border: 1px solid var(--line);
   border-radius: 999px;
+  max-width: calc(100% - 28px);
+  box-sizing: border-box;
 }
 
 .graph-tools button {
   min-width: 44px;
   border: 0;
   background: transparent;
+  flex: 0 0 auto;
 }
 
 .filter-dock {
@@ -389,13 +392,38 @@ button {
   .person-panel { max-height: calc(46dvh - 48px); height: auto; }
   .inspector.expanded .person-panel { max-height: calc(92dvh - 48px); }
   .sheet-expand { display: inline-flex; margin: 0 0 0.4rem; }
-  .graph-tools { bottom: 12px; }
   .graph-tools {
-    right: 10px;
-    max-width: calc(100vw - 24px);
+    right: 12px;
+    left: auto;
+    bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    max-width: calc(100% - 24px);
   }
-  .graph-tools button { min-width: 40px; padding-inline: 0.55rem; }
+  .graph-tools button {
+    min-width: 40px;
+    min-height: 40px;
+    padding-inline: 0.5rem;
+  }
+  .graph-tools button:last-child {
+    padding-inline: 0.7rem;
+  }
   .filter-dock { left: 10px; top: 168px; bottom: auto; }
-  .tree-toolbar { padding: 0.4rem 0.6rem; }
-  .generation-rail { margin-left: 0; }
+  .tree-toolbar {
+    padding: 0.4rem 0.6rem;
+    flex-wrap: wrap;
+  }
+  .generation-rail {
+    display: grid;
+    grid-template-columns: repeat(11, minmax(0, 1fr));
+    gap: 0.2rem;
+    margin-left: 0;
+    width: 100%;
+    overflow: visible;
+    padding-bottom: 0.1rem;
+  }
+  .generation-rail button {
+    min-width: 0;
+    min-height: 36px;
+    width: 100%;
+    padding: 0.1rem 0;
+  }
 }
