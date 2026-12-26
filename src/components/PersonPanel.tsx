@@ -8,6 +8,7 @@ type Props = {
   person: PersonRecord
   payload: TreePayload
   onFocus: (id: string) => void
+  onExplore?: (id: string) => void
   onEdit: () => void
   onClose: () => void
   sheetExpanded?: boolean
@@ -18,6 +19,7 @@ export function PersonPanel({
   person,
   payload,
   onFocus,
+  onExplore,
   onEdit,
   onClose,
   sheetExpanded = false,
@@ -49,6 +51,12 @@ export function PersonPanel({
           Stäng
         </button>
       </header>
+
+      {onExplore ? (
+        <button type="button" className="text-button explore-branch" onClick={() => onExplore(person.id)}>
+          Utforska den här grenen
+        </button>
+      ) : null}
 
       <section>
         <h3>Närmaste familj</h3>

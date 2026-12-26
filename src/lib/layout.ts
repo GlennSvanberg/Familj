@@ -1,240 +1,417 @@
-import {
-  forceCollide,
-  forceManyBody,
-  forceSimulation,
-  forceX,
-  forceY,
-  type SimulationNodeDatum,
-} from 'd3-force'
-
 import { yearOf } from './family.ts'
-import type { Branch, PersonRecord, RelationshipRecord } from './types.ts'
+import {
+  ancestorIds,
+  buildFamilyIndex,
+  familyKey,
+  familyKeyForPerson,
+  hiddenSiblingsOf,
+  visiblePedigreeIds,
+  type FamilyIndex,
+} from './kinship.ts'
+import type { PersonRecord, RelationshipRecord } from './types.ts'
 
-export const CARD_WIDTH = 228
-export const CARD_HEIGHT = 74
-export const MOBILE_CARD_WIDTH = 156
+export const CARD_WIDTH = 196
+export const CARD_HEIGHT = 70
+export const MOBILE_CARD_WIDTH = 152
+export const MOBILE_CARD_HEIGHT = 68
+export const BADGE_WIDTH = 108
+export const BADGE_HEIGHT = 32
 
-export type GraphNode = SimulationNodeDatum & {
+export type GraphNode = {
   id: string
+  kind: 'person' | 'badge'
   person: PersonRecord
   radius: number
   width: number
   height: number
+  x: number
+  y: number
+  generation: number
+  badgeLabel?: string
+  familyKey?: string
+  hiddenCount?: number
 }
 
 export type GraphLink = {
-  source: string | GraphNode
-  target: string | GraphNode
-  type: RelationshipRecord['type']
+  source: string
+  target: string
+  type: 'parent_of' | 'spouse_of'
   verificationStatus: RelationshipRecord['verificationStatus']
 }
 
-const BRANCH_LANE: Record<Branch, number> = {
-  far_antilla: -760,
-  far_svanberg_warn: -400,
-  probant: 0,
-  partner: 210,
-  mor_morfar: 430,
-  mor_mormor: 800,
+export type GenerationBand = {
+  generation: number
+  pos: number
+  label: string
 }
 
-export const TIME_MIN = 1710
-export const TIME_MAX = 2030
-export const ERA_MARKS = [1720, 1750, 1800, 1850, 1900, 1950, 2000, 2026]
-export const GENERATION_YEARS = [1720, 1750, 1785, 1815, 1845, 1875, 1910, 1945, 1975, 2005]
-
-export function timeToAxis(year: number, length: number) {
-  const t = (year - TIME_MIN) / (TIME_MAX - TIME_MIN)
-  return 90 + t * Math.max(length - 180, 400)
+export type TreeLayout = {
+  nodes: GraphNode[]
+  links: GraphLink[]
+  bands: GenerationBand[]
+  startIds: string[]
+  focusId: string
 }
 
-export function buildTimeLayout(
+export type TreeLayoutOptions = {
+  people: PersonRecord[]
+  relationships: RelationshipRecord[]
+  verticalTime: boolean
+  focusId: string
+  scope: 'pedigree' | 'all'
+  showSiblings: boolean
+  expandedFamilyKeys: string[]
+}
+
+const GEN_GAP_X = 118
+const GEN_GAP_Y = 96
+const CARD_GAP = 18
+const DESKTOP_CARD_GAP = 52
+const MARGIN = 80
+
+export function cardSize(verticalTime: boolean) {
+  return verticalTime
+    ? { width: MOBILE_CARD_WIDTH, height: MOBILE_CARD_HEIGHT }
+    : { width: CARD_WIDTH, height: CARD_HEIGHT }
+}
+
+export function buildTreeLayout(options: TreeLayoutOptions): TreeLayout {
+  const index = buildFamilyIndex(options.people, options.relationships)
+  const focusId = index.byId.has(options.focusId)
+    ? options.focusId
+    : (options.people.find((person) => person.slug === 'glenn-tomas-svanberg')?.id ??
+      options.people[0]?.id ??
+      '')
+  const size = cardSize(options.verticalTime)
+  const visible =
+    options.scope === 'all'
+      ? new Set(options.people.map((person) => person.id))
+      : visiblePedigreeIds(
+          focusId,
+          index,
+          options.showSiblings,
+          options.expandedFamilyKeys,
+        )
+
+  const along = new Map<string, number>()
+  if (options.scope === 'all') {
+    placeAllGenerations(visible, index, along, size, options.verticalTime)
+  } else {
+    placePedigree(focusId, index, along, size, options.verticalTime)
+    placeExpandedSiblings(focusId, visible, index, along, size, options.verticalTime)
+    separateGenerations(visible, index, along, size, options.verticalTime)
+  }
+
+  const maxGeneration = Math.max(1, ...options.people.map((person) => person.generation))
+  const bands = generationBands(options.people, maxGeneration, size, options.verticalTime)
+  const nodes: GraphNode[] = []
+
+  for (const id of visible) {
+    const person = index.byId.get(id)
+    if (!person) continue
+    const pos = along.get(id) ?? 0
+    const time = timeForGeneration(person.generation, maxGeneration, size, options.verticalTime)
+    nodes.push({
+      id,
+      kind: 'person',
+      person,
+      radius: Math.hypot(size.width, size.height) / 2,
+      width: size.width,
+      height: size.height,
+      x: options.verticalTime ? pos : time,
+      y: options.verticalTime ? time : pos,
+      generation: person.generation,
+    })
+  }
+
+  if (options.scope === 'pedigree') {
+    recenterGenerations(nodes, ancestorIds(focusId, index), options.verticalTime)
+  }
+
+  if (options.scope === 'pedigree' && !options.showSiblings) {
+    const expanded = new Set(options.expandedFamilyKeys)
+    const pedigree = ancestorIds(focusId, index)
+    for (const id of pedigree) {
+      const key = familyKeyForPerson(id, index)
+      if (!key || expanded.has(key)) continue
+      const hidden = hiddenSiblingsOf(id, visible, index)
+      if (hidden.length === 0) continue
+      if (nodes.some((node) => node.id === `badge:${key}`)) continue
+      const person = index.byId.get(id)
+      const host = nodes.find((node) => node.id === id)
+      if (!person || !host) continue
+      const label = hidden.length === 1 ? '+1 syskon' : `+${hidden.length} syskon`
+      nodes.push({
+        id: `badge:${key}`,
+        kind: 'badge',
+        person,
+        radius: 20,
+        width: BADGE_WIDTH,
+        height: BADGE_HEIGHT,
+        x: host.x,
+        y: host.y + host.height / 2 + BADGE_HEIGHT / 2 + 10,
+        generation: person.generation,
+        badgeLabel: label,
+        familyKey: key,
+        hiddenCount: hidden.length,
+      })
+    }
+  }
+
+  const links = buildLinks(visible, options.relationships)
+  const startIds = startFrameIds(focusId, index, visible)
+
+  return { nodes, links, bands, startIds, focusId }
+}
+
+function generationBands(
   people: PersonRecord[],
-  relationships: RelationshipRecord[],
-  axisLength: number,
+  maxGeneration: number,
+  size: { width: number; height: number },
+  verticalTime: boolean,
+): GenerationBand[] {
+  const bands: GenerationBand[] = []
+  for (let generation = maxGeneration; generation >= 1; generation -= 1) {
+    const members = people.filter((person) => person.generation === generation)
+    if (members.length === 0) continue
+    const years = members.map((person) => yearOf(person)).sort((a, b) => a - b)
+    const mid = years[Math.floor(years.length / 2)] ?? 0
+    bands.push({
+      generation,
+      pos: timeForGeneration(generation, maxGeneration, size, verticalTime),
+      label: mid ? `Gen ${generation} · ${mid}` : `Gen ${generation}`,
+    })
+  }
+  return bands
+}
+
+function timeForGeneration(
+  generation: number,
+  maxGeneration: number,
+  size: { width: number; height: number },
   verticalTime: boolean,
 ) {
-  const cardWidth = verticalTime ? MOBILE_CARD_WIDTH : CARD_WIDTH
-  const nodes: GraphNode[] = people.map((person) => ({
-    id: person.id,
-    person,
-    radius: Math.hypot(cardWidth, CARD_HEIGHT) / 2,
-    width: cardWidth,
-    height: CARD_HEIGHT,
-    x: 0,
-    y: 0,
-  }))
-  const byId = new Map(nodes.map((node) => [node.id, node]))
-
-  const spouses = new Map<string, string[]>()
-  for (const rel of relationships) {
-    if (rel.type !== 'spouse_of') continue
-    spouses.set(rel.fromPersonId, [
-      ...(spouses.get(rel.fromPersonId) ?? []),
-      rel.toPersonId,
-    ])
-    spouses.set(rel.toPersonId, [
-      ...(spouses.get(rel.toPersonId) ?? []),
-      rel.fromPersonId,
-    ])
-  }
-
-  for (const node of nodes) {
-    const timePos = timeToAxis(yearOf(node.person), axisLength)
-    const lane = BRANCH_LANE[node.person.branch] * (verticalTime ? 0.38 : 1)
-    if (verticalTime) {
-      node.x = lane
-      node.y = timePos
-    } else {
-      node.x = timePos
-      node.y = lane
-    }
-  }
-
-  const timeTarget = new Map<string, number>()
-  for (const node of nodes) {
-    timeTarget.set(node.id, timeToAxis(yearOf(node.person), axisLength))
-  }
-
-  const placed = new Set<string>()
-  const placePair = (node: GraphNode, partner: GraphNode, timePos: number) => {
-    timeTarget.set(node.id, timePos)
-    timeTarget.set(partner.id, timePos)
-    if (verticalTime) {
-      node.y = timePos
-      partner.y = timePos
-      const mid = ((node.x ?? 0) + (partner.x ?? 0)) / 2
-      node.x = mid - (cardWidth / 2 + 12)
-      partner.x = mid + (cardWidth / 2 + 12)
-    } else {
-      node.x = timePos
-      partner.x = timePos
-      const mid = ((node.y ?? 0) + (partner.y ?? 0)) / 2
-      node.y = mid - (CARD_HEIGHT / 2 + 12)
-      partner.y = mid + (CARD_HEIGHT / 2 + 12)
-    }
-    placed.add(node.id)
-    placed.add(partner.id)
-  }
-
-  for (const node of nodes) {
-    if (placed.has(node.id)) continue
-    const partnerId = (spouses.get(node.id) ?? []).find((id) => byId.has(id) && !placed.has(id))
-    const partner = partnerId ? byId.get(partnerId) : undefined
-    if (!partner) continue
-    const year = Math.round((yearOf(node.person) + yearOf(partner.person)) / 2)
-    placePair(node, partner, timeToAxis(year, axisLength))
-  }
-
-  for (const node of nodes) {
-    if (placed.has(node.id)) continue
-    const partnerId = (spouses.get(node.id) ?? []).find((id) => placed.has(id))
-    const partner = partnerId ? byId.get(partnerId) : undefined
-    if (!partner) continue
-    const timePos = timeTarget.get(partner.id) ?? timeToAxis(yearOf(partner.person), axisLength)
-    timeTarget.set(node.id, timePos)
-    if (verticalTime) {
-      node.y = timePos
-      node.x = (partner.x ?? 0) + cardWidth + 24
-    } else {
-      node.x = timePos
-      node.y = (partner.y ?? 0) + CARD_HEIGHT + 24
-    }
-    placed.add(node.id)
-  }
-
-  const laneTarget = new Map(nodes.map((node) => [node.id, verticalTime ? node.x ?? 0 : node.y ?? 0]))
-
-  const simulation = forceSimulation(nodes)
-    .force(
-      'lane',
-      verticalTime
-        ? forceX<GraphNode>((node) => laneTarget.get(node.id) ?? 0).strength(0.28)
-        : forceY<GraphNode>((node) => laneTarget.get(node.id) ?? 0).strength(0.28),
-    )
-    .force(
-      'time',
-      verticalTime
-        ? forceY<GraphNode>((node) => timeTarget.get(node.id) ?? 0).strength(1)
-        : forceX<GraphNode>((node) => timeTarget.get(node.id) ?? 0).strength(1),
-    )
-    .force('spread', forceManyBody<GraphNode>().strength(-22))
-    .force('collide', forceCollide<GraphNode>((node) => node.radius + 10).iterations(4))
-    .stop()
-
-  for (let i = 0; i < 140; i += 1) simulation.tick()
-
-  for (const node of nodes) {
-    const timePos = timeTarget.get(node.id) ?? timeToAxis(yearOf(node.person), axisLength)
-    if (verticalTime) node.y = timePos
-    else node.x = timePos
-  }
-
-  separateCards(nodes, verticalTime)
-
-  const links: GraphLink[] = relationships
-    .filter((rel) => byId.has(rel.fromPersonId) && byId.has(rel.toPersonId))
-    .map((rel) => ({
-      source: rel.fromPersonId,
-      target: rel.toPersonId,
-      type: rel.type,
-      verificationStatus: rel.verificationStatus,
-    }))
-
-  return { nodes, links }
+  const step = verticalTime ? size.height + GEN_GAP_Y : size.width + GEN_GAP_X
+  const indexFromOld = maxGeneration - generation
+  return MARGIN + indexFromOld * step
 }
 
-export function buildFreeLayout(
-  people: PersonRecord[],
-  relationships: RelationshipRecord[],
+function placePedigree(
+  focusId: string,
+  index: FamilyIndex,
+  along: Map<string, number>,
+  size: { width: number; height: number },
+  verticalTime: boolean,
 ) {
-  const nodes: GraphNode[] = people.map((person, index) => ({
-    id: person.id,
-    person,
-    radius: Math.hypot(CARD_WIDTH, CARD_HEIGHT) / 2,
-    width: CARD_WIDTH,
-    height: CARD_HEIGHT,
-    x: Math.cos(index * 0.7) * (220 + person.generation * 36),
-    y: Math.sin(index * 0.7) * (220 + person.generation * 36),
-  }))
+  const span = verticalTime ? size.width : size.height
+  const gap = verticalTime ? CARD_GAP : DESKTOP_CARD_GAP
+  const pedigree = ancestorIds(focusId, index)
+  along.set(focusId, 0)
 
-  return {
-    nodes,
-    links: relationships.map((rel) => ({
-      source: rel.fromPersonId,
-      target: rel.toPersonId,
-      type: rel.type,
-      verificationStatus: rel.verificationStatus,
-    })),
+  const byGeneration = new Map<number, string[]>()
+  for (const id of pedigree) {
+    const generation = index.byId.get(id)?.generation ?? 1
+    byGeneration.set(generation, [...(byGeneration.get(generation) ?? []), id])
   }
-}
 
-function separateCards(nodes: GraphNode[], verticalTime: boolean) {
-  for (let pass = 0; pass < 48; pass += 1) {
-    let moved = false
-    for (let i = 0; i < nodes.length; i += 1) {
-      for (let j = i + 1; j < nodes.length; j += 1) {
-        const a = nodes[i]
-        const b = nodes[j]
-        const dx = (b.x ?? 0) - (a.x ?? 0)
-        const dy = (b.y ?? 0) - (a.y ?? 0)
-        const overlapX = (a.width + b.width) / 2 + 16 - Math.abs(dx)
-        const overlapY = (a.height + b.height) / 2 + 14 - Math.abs(dy)
-        if (overlapX <= 0 || overlapY <= 0) continue
-        moved = true
-        if (verticalTime) {
-          const push = overlapX / 2 + 0.5
-          const dir = dx === 0 ? (i % 2 === 0 ? 1 : -1) : Math.sign(dx)
-          a.x = (a.x ?? 0) - dir * push
-          b.x = (b.x ?? 0) + dir * push
-        } else {
-          const push = overlapY / 2 + 0.5
-          const dir = dy === 0 ? (i % 2 === 0 ? 1 : -1) : Math.sign(dy)
-          a.y = (a.y ?? 0) - dir * push
-          b.y = (b.y ?? 0) + dir * push
-        }
+  const generations = [...byGeneration.keys()].sort((a, b) => a - b)
+  for (const generation of generations) {
+    const members = [...(byGeneration.get(generation) ?? [])].sort(
+      (a, b) => (along.get(a) ?? 0) - (along.get(b) ?? 0) || a.localeCompare(b),
+    )
+    for (const id of members) {
+      const parents = (index.parents.get(id) ?? []).filter((parentId) => pedigree.has(parentId))
+      const center = along.get(id) ?? 0
+      if (parents.length === 1) along.set(parents[0], center)
+      if (parents.length >= 2) {
+        along.set(parents[0], center - (span + gap) / 2)
+        along.set(parents[1], center + (span + gap) / 2)
       }
     }
-    if (!moved) break
+    const next = byGeneration.get(generation + 1)
+    if (!next) continue
+    const ordered = [...next].sort((a, b) => (along.get(a) ?? 0) - (along.get(b) ?? 0) || a.localeCompare(b))
+    for (let i = 1; i < ordered.length; i += 1) {
+      const prev = along.get(ordered[i - 1]) ?? 0
+      const current = along.get(ordered[i]) ?? 0
+      const min = prev + span + gap
+      if (current < min) along.set(ordered[i], min)
+    }
   }
+}
+
+function placeExpandedSiblings(
+  focusId: string,
+  visible: Set<string>,
+  index: FamilyIndex,
+  along: Map<string, number>,
+  size: { width: number; height: number },
+  verticalTime: boolean,
+) {
+  const span = verticalTime ? size.width : size.height
+  const pedigree = ancestorIds(focusId, index)
+
+  for (const id of pedigree) {
+    const host = along.get(id)
+    if (host == null) continue
+    const extras = (index.siblings.get(id) ?? []).filter(
+      (siblingId) => visible.has(siblingId) && !along.has(siblingId),
+    )
+    extras.forEach((siblingId, offset) => {
+      const direction = offset % 2 === 0 ? 1 : -1
+      const step = Math.floor(offset / 2) + 1
+      along.set(siblingId, host + direction * step * (span + (verticalTime ? CARD_GAP : DESKTOP_CARD_GAP)))
+      const spouses = (index.spouses.get(siblingId) ?? []).filter(
+        (spouseId) => visible.has(spouseId) && !along.has(spouseId),
+      )
+      spouses.forEach((spouseId, spouseOffset) => {
+        along.set(
+          spouseId,
+          (along.get(siblingId) ?? host) + (spouseOffset + 1) * (span + (verticalTime ? CARD_GAP : DESKTOP_CARD_GAP)),
+        )
+      })
+    })
+  }
+}
+
+function placeAllGenerations(
+  visible: Set<string>,
+  index: FamilyIndex,
+  along: Map<string, number>,
+  size: { width: number; height: number },
+  verticalTime: boolean,
+) {
+  const span = verticalTime ? size.width : size.height
+  const people = [...visible]
+    .map((id) => index.byId.get(id))
+    .filter((person): person is PersonRecord => Boolean(person))
+  const maxGeneration = Math.max(1, ...people.map((person) => person.generation))
+
+  for (let generation = maxGeneration; generation >= 1; generation -= 1) {
+    const members = people.filter((person) => person.generation === generation)
+    const groups = new Map<string, PersonRecord[]>()
+    for (const person of members) {
+      const parents = index.parents.get(person.id) ?? []
+      const key = parents.length > 0 ? familyKey(parents) : `solo:${person.id}`
+      groups.set(key, [...(groups.get(key) ?? []), person])
+    }
+
+    const ordered = [...groups.entries()].sort((a, b) => {
+      const parentPos = (group: PersonRecord[]) => {
+        const parents = index.parents.get(group[0].id) ?? []
+        const values = parents.map((id) => along.get(id)).filter((value): value is number => value != null)
+        if (values.length === 0) return Number.POSITIVE_INFINITY
+        return values.reduce((sum, value) => sum + value, 0) / values.length
+      }
+      const delta = parentPos(a[1]) - parentPos(b[1])
+      if (Number.isFinite(delta) && delta !== 0) return delta
+      return a[0].localeCompare(b[0], 'sv')
+    })
+
+    let cursor = 0
+    for (const [, group] of ordered) {
+      const placed = new Set<string>()
+      const sorted = [...group].sort((a, b) => (a.birthYear ?? 9999) - (b.birthYear ?? 9999))
+      for (const person of sorted) {
+        if (placed.has(person.id)) continue
+        along.set(person.id, cursor + span / 2)
+        placed.add(person.id)
+        cursor += span + CARD_GAP
+        for (const spouseId of index.spouses.get(person.id) ?? []) {
+          const spouse = index.byId.get(spouseId)
+          if (!spouse || spouse.generation !== generation || !visible.has(spouseId) || placed.has(spouseId)) {
+            continue
+          }
+          along.set(spouseId, cursor + span / 2)
+          placed.add(spouseId)
+          cursor += span + CARD_GAP
+        }
+      }
+      cursor += CARD_GAP
+    }
+  }
+}
+
+function separateGenerations(
+  visible: Set<string>,
+  index: FamilyIndex,
+  along: Map<string, number>,
+  size: { width: number; height: number },
+  verticalTime: boolean,
+) {
+  const span = verticalTime ? size.width : size.height
+  const gap = verticalTime ? CARD_GAP : DESKTOP_CARD_GAP
+  const byGeneration = new Map<number, string[]>()
+  for (const id of visible) {
+    const generation = index.byId.get(id)?.generation
+    if (generation == null) continue
+    byGeneration.set(generation, [...(byGeneration.get(generation) ?? []), id])
+  }
+
+  for (const ids of byGeneration.values()) {
+    ids.sort((a, b) => (along.get(a) ?? 0) - (along.get(b) ?? 0) || a.localeCompare(b))
+    for (let i = 1; i < ids.length; i += 1) {
+      const prev = along.get(ids[i - 1]) ?? 0
+      const current = along.get(ids[i]) ?? 0
+      const min = prev + span + gap
+      if (current < min) along.set(ids[i], min)
+    }
+  }
+}
+
+function buildLinks(visible: Set<string>, relationships: RelationshipRecord[]): GraphLink[] {
+  const links: GraphLink[] = []
+  const seenSpouse = new Set<string>()
+  for (const rel of relationships) {
+    if (rel.type === 'sibling_of') continue
+    if (!visible.has(rel.fromPersonId) || !visible.has(rel.toPersonId)) continue
+    if (rel.type === 'spouse_of') {
+      const key = [rel.fromPersonId, rel.toPersonId].sort().join('|')
+      if (seenSpouse.has(key)) continue
+      seenSpouse.add(key)
+    }
+    links.push({
+      source: rel.fromPersonId,
+      target: rel.toPersonId,
+      type: rel.type,
+      verificationStatus: rel.verificationStatus,
+    })
+  }
+  return links
+}
+
+function recenterGenerations(
+  nodes: GraphNode[],
+  lineage: Set<string>,
+  verticalTime: boolean,
+) {
+  const byGeneration = new Map<number, GraphNode[]>()
+  for (const node of nodes) {
+    if (node.kind !== 'person') continue
+    byGeneration.set(node.generation, [...(byGeneration.get(node.generation) ?? []), node])
+  }
+  for (const group of byGeneration.values()) {
+    const spine = group.filter((node) => lineage.has(node.id))
+    const sample = spine.length > 0 ? spine : group
+    const mid =
+      sample.reduce((sum, node) => sum + (verticalTime ? node.x : node.y), 0) / sample.length
+    for (const node of group) {
+      if (verticalTime) node.x -= mid
+      else node.y -= mid
+    }
+  }
+}
+
+function startFrameIds(focusId: string, index: FamilyIndex, visible: Set<string>) {
+  const ids = new Set<string>()
+  if (visible.has(focusId)) ids.add(focusId)
+  for (const parentId of index.parents.get(focusId) ?? []) {
+    if (visible.has(parentId)) ids.add(parentId)
+  }
+  for (const parentId of index.parents.get(focusId) ?? []) {
+    for (const grandId of index.parents.get(parentId) ?? []) {
+      if (visible.has(grandId)) ids.add(grandId)
+    }
+  }
+  return [...ids]
 }
